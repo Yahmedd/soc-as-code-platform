@@ -1,0 +1,14 @@
+---
+- name: Deploy Grafana Monitoring Platform
+  hosts: monitoring
+  become: yes
+
+  pre_tasks:
+    - name: Load Grafana secrets (controller)
+      include_vars:
+        file: "{{ playbook_dir }}/../../.secrets/grafana.yml"
+      no_log: true
+      ignore_errors: true
+
+  roles:
+    - grafana

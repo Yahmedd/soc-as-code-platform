@@ -1,0 +1,41 @@
+---
+# TASK 2: Deploy Velociraptor Clients (Agents) to Endpoints
+- name: "TASK 2: Deploy Velociraptor Forensic Agents"
+  hosts: all_endpoints
+  gather_facts: true
+  become: true
+
+  pre_tasks:
+    - name: "Task 2: Pre-flight check"
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 2: DEPLOY VELOCIRAPTOR CLIENTS      ║
+          ║  Endpoint: {{ inventory_hostname }}
+          ║  Server: https://{{ velociraptor_server_host }}:{{ velociraptor_server_frontend_port }}
+          ║  OS: {{ ansible_os_family }}
+          ╚════════════════════════════════════════════╝
+
+  roles:
+    - velociraptor_client
+
+  post_tasks:
+    - name: "Task 2: Save deployment status"
+      copy:
+        content: |
+          VELOCIRAPTOR CLIENT DEPLOYMENT - TASK 2
+          ========================================
+          Status: ✅ DEPLOYED
+          Endpoint: {{ inventory_hostname }}
+          Server: https://{{ velociraptor_server_host }}:{{ velociraptor_server_frontend_port }}/
+          Service: {{ velociraptor_client_service_name }}
+          Client config: {{ velociraptor_client_config_path }}
+          Writeback: {{ velociraptor_client_writeback_path }}
+
+          Next: Validate check-in from Velociraptor GUI and run a test artifact collection.
+        dest: "/tmp/task2_agent_status_{{ inventory_hostname }}.txt"
+        mode: '0644'
+
+    - name: "Task 2: Display completion"
+      debug:
+        msg: "✅ TASK 2 COMPLETE: Velociraptor client deployed on {{ inventory_hostname }}"

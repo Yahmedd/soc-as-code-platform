@@ -1,0 +1,8 @@
+---
+- name: Deploy MISP
+  hosts: MISP
+  become: yes
+  vars:
+    misp_version: "2.4"  
+  roles:
+    - ansible-MISP

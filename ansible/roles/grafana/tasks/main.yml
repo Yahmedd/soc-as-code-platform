@@ -1,0 +1,147 @@
+---
+# Grafana Monitoring Deployment
+
+- name: Validate Grafana configuration variables
+  assert:
+    that:
+      - grafana_admin_user is defined
+      - grafana_admin_password is defined
+      - (grafana_admin_password | string) != 'changeme_generate_secure_password'
+      - (grafana_admin_password | string | length) >= 12
+      - (grafana_protocol | default('http')) in ['http', 'https', 'h2', 'socket']
+    fail_msg: >-
+      Invalid Grafana configuration. Provide a strong 'grafana_admin_password' (>= 12 chars)
+      and ensure 'grafana_protocol' is one of http/https/h2/socket.
+
+      Recommended options:
+      - Create repo-root/.secrets/grafana.yml (gitignored) with:
+          grafana_admin_password: "<YOUR_STRONG_PASSWORD>"
+      - Or pass: -e grafana_admin_password='<YOUR_STRONG_PASSWORD>'
+
+- name: Validate Wazuh indexer credentials for datasource provisioning
+  assert:
+    that:
+      - wazuh_indexer_password is defined
+      - (wazuh_indexer_password | string) != 'changeme_generate_secure_password'
+      - (wazuh_indexer_password | string | length) >= 8
+    fail_msg: >-
+      Grafana datasource provisioning is enabled, but 'wazuh_indexer_password' is missing/weak.
+
+      Provide it securely via one of:
+      - repo-root/.secrets/grafana.yml (gitignored):
+          wazuh_indexer_password: "<WAZUH_INDEXER_PASSWORD>"
+      - Or pass: -e wazuh_indexer_password='<WAZUH_INDEXER_PASSWORD>'
+  when: grafana_provision_wazuh_datasource | default(true)
+
+- name: Install prerequisites
+  apt:
+    name:
+      - apt-transport-https
+      - software-properties-common
+      - wget
+    state: present
+    update_cache: yes
+  become: yes
+
+- name: Add Grafana GPG key
+  apt_key:
+    url: https://apt.grafana.com/gpg.key
+    state: present
+  become: yes
+
+- name: Add Grafana repository
+  apt_repository:
+    repo: "deb https://apt.grafana.com stable main"
+    state: present
+    filename: grafana
+  become: yes
+
+- name: Note about check mode (Grafana install requires real run)
+  debug:
+    msg: >-
+      Running in --check mode: Grafana package install/config/service steps are skipped.
+      The Grafana APT repository isn't actually added in check mode, so package discovery can fail.
+      Re-run without --check to deploy Grafana.
+  when: ansible_check_mode
+
+
+- name: Install and configure Grafana
+  block:
+    - name: Install Grafana
+      apt:
+        name: grafana
+        state: present
+        update_cache: yes
+      become: yes
+
+    - name: Deploy Grafana configuration
+      template:
+        src: grafana.ini.j2
+        dest: /etc/grafana/grafana.ini
+        owner: grafana
+        group: grafana
+        mode: '0640'
+      become: yes
+      notify: restart grafana
+
+    - name: Ensure Grafana provisioning directories exist
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: grafana
+        group: grafana
+        mode: '0750'
+      loop:
+        - /etc/grafana/provisioning/datasources
+        - /etc/grafana/provisioning/dashboards
+        - "{{ grafana_dashboards_dir | default('/var/lib/grafana/dashboards') }}"
+      become: yes
+      when: grafana_provision_wazuh_datasource | default(true)
+
+    - name: Provision Wazuh (OpenSearch) datasource for Grafana
+      template:
+        src: provisioning/datasources/wazuh-elasticsearch.yml.j2
+        dest: /etc/grafana/provisioning/datasources/wazuh-elasticsearch.yml
+        owner: grafana
+        group: grafana
+        mode: '0640'
+      become: yes
+      notify: restart grafana
+      when: grafana_provision_wazuh_datasource | default(true)
+
+    - name: Provision dashboard provider (filesystem)
+      template:
+        src: provisioning/dashboards/default.yml.j2
+        dest: /etc/grafana/provisioning/dashboards/default.yml
+        owner: grafana
+        group: grafana
+        mode: '0640'
+      become: yes
+      notify: restart grafana
+      when: grafana_provision_wazuh_datasource | default(true)
+
+    - name: Deploy minimal SOC home dashboard
+      template:
+        src: dashboards/home.json.j2
+        dest: "{{ (grafana_dashboards_dir | default('/var/lib/grafana/dashboards')) ~ '/home.json' }}"
+        owner: grafana
+        group: grafana
+        mode: '0640'
+      become: yes
+      notify: restart grafana
+      when: grafana_provision_wazuh_datasource | default(true)
+
+    - name: Start and enable Grafana
+      systemd:
+        name: grafana-server
+        state: started
+        enabled: yes
+      become: yes
+
+    - name: Wait for Grafana to be ready
+      wait_for:
+        port: "{{ grafana_port }}"
+        delay: 10
+        timeout: 60
+      become: yes
+  when: not ansible_check_mode

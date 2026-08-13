@@ -1,0 +1,167 @@
+---
+# TASK 5: Validate Forensic Data Collection
+# Verify agents collect and report forensic evidence
+- name: "TASK 5: Validate Forensic Data Collection"
+  hosts: edr_servers
+  gather_facts: false
+  become: true
+
+  vars:
+    task5_velociraptor_gui_port: "{{ velociraptor_gui_port | default(8889) }}"
+    velociraptor_gui_api_base: "https://127.0.0.1:{{ task5_velociraptor_gui_port }}"
+    task5_test_epoch: "{{ lookup('pipe', 'date +%s') }}"
+    task5_timestamp: "{{ lookup('pipe', 'date -Is') }}"
+    test_id: "forensic_validation_{{ task5_test_epoch }}"
+
+  pre_tasks:
+    - name: "Task 5: Pre-flight check"
+      become: false
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 5: VALIDATE FORENSIC COLLECTION     ║
+          ║  Velociraptor Server: {{ inventory_hostname }}
+          ║  API Base (local on server): {{ velociraptor_gui_api_base }}
+          ║  Test ID: {{ test_id }}
+          ║  Validation Focus:
+          ║  - Agent registration
+          ║  - Artifact execution
+          ║  - Evidence retrieval
+          ╚════════════════════════════════════════════╝
+
+  tasks:
+    - name: "Task 5: API connectivity check"
+      command:
+        argv:
+          - curl
+          - -k
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - "{{ velociraptor_gui_api_base }}/api/v1/users/me"
+      become: false
+      register: api_curl
+      changed_when: false
+
+    - name: "Task 5: Record API status"
+      set_fact:
+        task5_api_status: "{{ (api_curl.stdout | default('0') | trim) | int }}"
+        task5_api_reachable: "{{ ((api_curl.stdout | default('0') | trim) | int) in [200, 401, 403] }}"
+
+    - name: "Task 5: Validation test results"
+      set_fact:
+        validation_results:
+          test_id: "{{ test_id }}"
+          timestamp: "{{ task5_timestamp }}"
+          api_base: "{{ velociraptor_gui_api_base }}"
+          api_status: "{{ task5_api_status | int }}"
+          api_reachable: "{{ task5_api_reachable }}"
+
+    - name: "Task 5: List registered agents (clients) via Velociraptor CLI"
+      command:
+        argv:
+          - /opt/velociraptor/velociraptor
+          - --config
+          - /opt/velociraptor/server.config.yaml
+          - query
+          - --format=json
+          - "SELECT client_id, os_info.hostname AS hostname, os_info.system AS os FROM clients()"
+      become: true
+      register: clients_query
+      changed_when: false
+
+    - name: "Task 5: Extract agent count"
+      set_fact:
+        task5_clients: "{{ clients_query.stdout | from_json }}"
+        task5_client_count: "{{ (clients_query.stdout | from_json | default([])) | length }}"
+        task5_client_ids: "{{ (clients_query.stdout | from_json | default([])) | map(attribute='client_id') | list }}"
+        task5_client_hostnames: "{{ (clients_query.stdout | from_json | default([])) | map(attribute='hostname') | list }}"
+
+    - name: "Task 5: Verify Custom.SOCaaC artifacts exist on Velociraptor server"
+      shell: |
+        set -euo pipefail
+        /opt/velociraptor/velociraptor \
+          --config /opt/velociraptor/server.config.yaml \
+          --definitions /opt/velociraptor/artifacts \
+          artifacts list | grep -E '^Custom\.SOCaaC\.'
+      args:
+        executable: /bin/bash
+      become: true
+      register: socaac_artifacts
+      changed_when: false
+
+    - name: "Task 5: Finalize validation results"
+      set_fact:
+        validation_results:
+         test_id: "{{ test_id }}"
+         timestamp: "{{ task5_timestamp }}"
+         api_base: "{{ velociraptor_gui_api_base }}"
+         api_status: "{{ task5_api_status | int }}"
+         api_reachable: "{{ task5_api_reachable }}"
+         client_count: "{{ task5_client_count | int }}"
+         client_ids: "{{ task5_client_ids }}"
+         client_hostnames: "{{ task5_client_hostnames | default([]) }}"
+         custom_socaac_artifacts: "{{ socaac_artifacts.stdout_lines | default([]) }}"
+         custom_socaac_artifact_count: "{{ (socaac_artifacts.stdout_lines | default([]) | length) | int }}"
+         validation_pass: "{{ ((task5_api_status | int) in [200, 401, 403]) and (task5_client_count | int >= 1) and (((socaac_artifacts.stdout_lines | default([]) | length) | int) >= 1) }}"
+
+    - name: "Task 5: Create validation report"
+      become: false
+      copy:
+        dest: /tmp/task5_forensic_validation.txt
+        content: |
+         FORENSIC DATA COLLECTION VALIDATION - TASK 5
+         ============================================
+
+         Test ID: {{ validation_results.test_id }}
+         Timestamp: {{ validation_results.timestamp }}
+         Velociraptor API Base: {{ validation_results.api_base }}
+
+         CHECK 1: API Reachability
+         - Endpoint: {{ validation_results.api_base }}/api/v1/users/me
+         - HTTP Status: {{ validation_results.api_status }}
+         - Result: {{ 'PASS' if validation_results.api_reachable else 'FAIL' }}
+
+         CHECK 2: Agent Registration (Clients)
+         - Source: Velociraptor CLI query on server
+         - Clients Found: {{ validation_results.client_count }}
+         - Hostnames: {{ (validation_results.client_hostnames | default([])) | join(', ') }}
+         - Client IDs: {{ validation_results.client_ids | join(', ') }}
+         - Result: {{ 'PASS' if (validation_results.client_count | int >= 1) else 'FAIL' }}
+
+         CHECK 3: SOCaaC Artifact Availability
+         - Source: Velociraptor CLI on server
+         - Artifacts Found: {{ validation_results.custom_socaac_artifact_count }}
+         - Result: {{ 'PASS' if (validation_results.custom_socaac_artifact_count | int >= 1) else 'FAIL' }}
+         - Artifacts:
+         {{ (validation_results.custom_socaac_artifacts | default([])) | join('\n          ') }}
+
+         OVERALL:
+         {{ '✅ PASS — prerequisites for forensic collection are validated' if validation_results.validation_pass else '⚠️ FAIL/PARTIAL — fix failed checks above' }}
+
+         Next: Task 6 (Validate End-to-End SOC Workflow)
+
+    - name: "Task 5: Display validation summary"
+      become: false
+      debug:
+        msg: |
+         ✅ TASK 5 COMPLETE: Forensic validation executed
+          
+          Key Findings:
+          - API Status: {{ validation_results.api_status }}
+          - Server Reachable: {{ validation_results.api_reachable }}
+          - API Base: {{ validation_results.api_base }}
+          - Clients Found: {{ validation_results.client_count }}
+          - SOCaaC Artifacts: {{ validation_results.custom_socaac_artifact_count }}
+          - Test ID: {{ validation_results.test_id }}
+          
+         Overall: {{ 'PASS' if validation_results.validation_pass else 'FAIL/PARTIAL' }}
+
+  post_tasks:
+    - name: "Task 5: Save validation results"
+      become: false
+      copy:
+        content: "{{ validation_results | to_nice_yaml }}"
+        dest: /tmp/task5_validation_results.yaml

@@ -1,0 +1,21 @@
+# Suricata IDS Deployment - Simple version
+# NOTE: In a single Proxmox host bridge setup, live VM-to-VM traffic is only
+# visible to Suricata if the bridge is mirrored or Suricata runs on the mirror
+# path. Keep `suricata_interface` pointed at the actual capture interface.
+
+- name: Deploy Suricata IDS
+  hosts: ids_servers
+  become: yes
+
+  pre_tasks:
+    - name: Show Suricata capture topology reminder
+      ansible.builtin.debug:
+        msg: |
+          Suricata capture interface: {{ suricata_interface | default('eth0') }}
+          HOME_NET: {{ suricata_home_net | default('192.0.2.0/24') }}
+          Topology note: when all VMs share the same Proxmox bridge, Suricata
+          needs mirrored visibility on that bridge (or a host-level mirror)
+          to see VM-to-VM traffic.
+  
+  roles:
+    - suricata

@@ -1,0 +1,94 @@
+---
+# Enable Wazuh JSON alert output (alerts.json) and install a reliable level>=12 test rule.
+# This makes alerts visible in Wazuh Dashboard (wazuh-alerts-* indices) and triggers integrations
+# that are configured with <alert_format>json</alert_format> and <level>12</level>.
+#
+# Usage:
+#   cd ansible
+#   ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/enable-wazuh-alerts-json-and-test-rule.yml
+
+- name: Enable Wazuh JSON alerts and add pipeline test rule
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  vars:
+    wazuh_ossec_conf: /var/ossec/etc/ossec.conf
+    wazuh_local_rules: /var/ossec/etc/rules/local_rules.xml
+    socaac_marker: "SOCaaC_WAZUH_PIPELINE_TEST"
+
+  tasks:
+    - name: Ensure jsonout_output enabled in ossec.conf
+      ansible.builtin.lineinfile:
+        path: "{{ wazuh_ossec_conf }}"
+        regexp: '^\s*<jsonout_output>.*</jsonout_output>\s*$'
+        line: '    <jsonout_output>yes</jsonout_output>'
+        insertafter: '^\s*<alerts_log>.*</alerts_log>\s*$'
+      notify: Restart wazuh-manager
+
+    - name: Ensure local_rules.xml exists
+      ansible.builtin.stat:
+        path: "{{ wazuh_local_rules }}"
+      register: local_rules_stat
+
+    - name: Create minimal local_rules.xml if missing
+      ansible.builtin.copy:
+        dest: "{{ wazuh_local_rules }}"
+        owner: root
+        group: wazuh
+        mode: '0640'
+        content: |
+          <group name="local,">
+          </group>
+      when: not local_rules_stat.stat.exists
+      notify: Restart wazuh-manager
+
+    - name: Install SOCaaC pipeline test rule (level 12)
+      ansible.builtin.blockinfile:
+        path: "{{ wazuh_local_rules }}"
+        marker: "<!-- {mark} SOCAAC PIPELINE TEST RULE -->"
+        insertbefore: '^\s*</group>\s*$'
+        block: |
+          <rule id="100110" level="12">
+            <if_group>syslog,</if_group>
+            <match>{{ socaac_marker }}</match>
+            <description>SOCaaC pipeline test marker detected in syslog</description>
+          </rule>
+      notify: Restart wazuh-manager
+
+    - name: Flush handlers (restart if config changed)
+      ansible.builtin.meta: flush_handlers
+
+    - name: Emit a marker log line to syslog
+      ansible.builtin.command: "bash -lc 'logger -p auth.notice {{ socaac_marker }} $(date -Is)'"
+      changed_when: true
+
+    - name: Wait for alerts.json to become non-empty
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 30); do
+          if [ -s /var/ossec/logs/alerts/alerts.json ]; then
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "alerts.json still empty" >&2
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Confirm marker alert is present in alerts.json
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tail -n 2000 /var/ossec/logs/alerts/alerts.json | grep -n "{{ socaac_marker }}" >/dev/null
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+  handlers:
+    - name: Restart wazuh-manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted

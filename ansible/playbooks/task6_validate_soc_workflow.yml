@@ -1,0 +1,295 @@
+---
+# TASK 6: Validate End-to-End SOC Workflow
+# Full pipeline: Wazuh → MISP → TheHive → Cortex → Velociraptor → Response
+- name: "TASK 6: Validate End-to-End SOC Workflow"
+  hosts: edr_servers
+  gather_facts: false
+  become: false
+
+  vars:
+    task6_test_epoch: "{{ lookup('pipe', 'date +%s') }}"
+    task6_timestamp: "{{ lookup('pipe', 'date -Is') }}"
+    test_id: "soc_workflow_{{ task6_test_epoch }}"
+
+    task6_case_mgmt_host: "{{ groups.get('case_management', []) | first | default('thehive-01') }}"
+    task6_threat_intel_host: "{{ groups.get('threat_intel', []) | first | default('misp-01') }}"
+    task6_wazuh_host: "{{ groups.get('wazuh_all_in_one', []) | first | default('wazuh-aio-01') }}"
+
+    task6_thehive_url: >-
+      {{
+        velociraptor_thehive_url
+        | default('http://' ~ (hostvars[task6_case_mgmt_host].ansible_host | default('192.0.2.53')) ~ ':9000')
+      }}
+    task6_thehive_org: "{{ velociraptor_thehive_org | default('PORTFOLIO_ORG') }}"
+    task6_thehive_api_key: "{{ velociraptor_thehive_api_key | default('') }}"
+
+    task6_cortex_url: "{{ hostvars[task6_case_mgmt_host].cortex_url | default('http://192.0.2.53:9001') }}"
+    task6_misp_base_url: >-
+      {{
+        hostvars[task6_threat_intel_host].misp_base_url
+        | default('https://' ~ (hostvars[task6_threat_intel_host].ansible_host | default('192.0.2.54')))
+      }}
+
+    task6_wazuh_ip: "{{ hostvars[task6_wazuh_host].ansible_host | default('192.0.2.52') }}"
+    task6_wazuh_dashboard_url: "https://{{ task6_wazuh_ip }}"
+    task6_wazuh_api_url: "https://{{ task6_wazuh_ip }}:55000"
+
+    task6_velociraptor_gui_port: "{{ velociraptor_gui_port | default(8889) }}"
+    task6_velociraptor_api_base: "https://127.0.0.1:{{ task6_velociraptor_gui_port }}"
+
+  pre_tasks:
+    - name: "Task 6: Pre-flight check"
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 6: END-TO-END SOC WORKFLOW           ║
+          ║  Runner host: {{ inventory_hostname }}
+          ║  Test ID: {{ test_id }}
+          ║  Timestamp: {{ task6_timestamp }}
+          ║
+          ║  Targets:
+          ║  - Wazuh Dashboard: {{ task6_wazuh_dashboard_url }}
+          ║  - Wazuh API:      {{ task6_wazuh_api_url }}
+          ║  - MISP:           {{ task6_misp_base_url }}
+          ║  - TheHive:        {{ task6_thehive_url }}
+          ║  - Cortex:         {{ task6_cortex_url }}
+          ║  - Velociraptor:   {{ task6_velociraptor_api_base }}
+          ╚════════════════════════════════════════════╝
+
+  tasks:
+    - name: "Task 6: Define workflow stages (documentation)"
+      set_fact:
+        soc_workflow:
+          - stage: "Alert Generation"
+            component: "Wazuh"
+            validation: "Dashboard/API reachable"
+          - stage: "Threat Intel Enrichment"
+            component: "MISP"
+            validation: "Web/API reachable"
+          - stage: "Incident Management"
+            component: "TheHive"
+            validation: "API reachable + authenticated"
+          - stage: "Observable Enrichment"
+            component: "Cortex"
+            validation: "API reachable"
+          - stage: "Forensic Investigation"
+            component: "Velociraptor"
+            validation: "API reachable + clients enrolled + artifacts available"
+
+    - name: "Task 6: Check Wazuh Dashboard reachability"
+      command:
+        argv:
+          - curl
+          - -k
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "5"
+          - "{{ task6_wazuh_dashboard_url }}/"
+      register: task6_wazuh_dashboard_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Check Wazuh API reachability"
+      command:
+        argv:
+          - curl
+          - -k
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "5"
+          - "{{ task6_wazuh_api_url }}/"
+      register: task6_wazuh_api_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Check MISP reachability"
+      command:
+        argv:
+          - curl
+          - -k
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "8"
+          - "{{ task6_misp_base_url }}/"
+      register: task6_misp_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Check TheHive status"
+      command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "8"
+          - "{{ task6_thehive_url }}/api/status"
+      register: task6_thehive_status_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Check TheHive authentication (API key)"
+      uri:
+        url: "{{ task6_thehive_url }}/api/user/current"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ task6_thehive_api_key }}"
+          X-Organisation: "{{ task6_thehive_org }}"
+        timeout: 10
+        status_code: [200]
+      when: task6_thehive_api_key | length > 0
+      register: task6_thehive_auth
+      failed_when: false
+      no_log: true
+
+    - name: "Task 6: Cortex reachability (API status)"
+      command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "8"
+          - "{{ task6_cortex_url }}/api/status"
+      register: task6_cortex_status_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Velociraptor API reachability (local GUI/API)"
+      command:
+        argv:
+          - curl
+          - -k
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "5"
+          - "{{ task6_velociraptor_api_base }}/api/v1/users/me"
+      register: task6_velociraptor_api_http
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: List Velociraptor clients (agent enrollment)"
+      command:
+        argv:
+          - /opt/velociraptor/velociraptor
+          - --config
+          - /opt/velociraptor/server.config.yaml
+          - query
+          - --format=json
+          - "SELECT client_id, os_info.hostname AS hostname, os_info.system AS os FROM clients()"
+      become: true
+      register: task6_clients_query
+      changed_when: false
+
+    - name: "Task 6: Check SOCaaC artifacts available"
+      shell: |
+        set -euo pipefail
+        /opt/velociraptor/velociraptor \
+          --config /opt/velociraptor/server.config.yaml \
+          --definitions /opt/velociraptor/artifacts \
+          artifacts list | grep -E '^Custom\.SOCaaC\.'
+      args:
+        executable: /bin/bash
+      become: true
+      register: task6_socaac_artifacts
+      changed_when: false
+      failed_when: false
+
+    - name: "Task 6: Compute results"
+      set_fact:
+        task6_results:
+          test_id: "{{ test_id }}"
+          timestamp: "{{ task6_timestamp }}"
+          runner: "{{ inventory_hostname }}"
+          wazuh_dashboard_http: "{{ task6_wazuh_dashboard_http.stdout | default('000') | trim }}"
+          wazuh_api_http: "{{ task6_wazuh_api_http.stdout | default('000') | trim }}"
+          misp_http: "{{ task6_misp_http.stdout | default('000') | trim }}"
+          thehive_status_http: "{{ task6_thehive_status_http.stdout | default('000') | trim }}"
+          thehive_auth_ok: "{{ (task6_thehive_auth.status | default(0)) == 200 if (task6_thehive_api_key | length > 0) else false }}"
+          cortex_status_http: "{{ task6_cortex_status_http.stdout | default('000') | trim }}"
+          velociraptor_api_http: "{{ task6_velociraptor_api_http.stdout | default('000') | trim }}"
+          client_count: "{{ (task6_clients_query.stdout | from_json | default([])) | length }}"
+          client_hostnames: "{{ (task6_clients_query.stdout | from_json | default([])) | map(attribute='hostname') | list }}"
+          socaac_artifacts: "{{ task6_socaac_artifacts.stdout_lines | default([]) }}"
+          socaac_artifact_count: "{{ (task6_socaac_artifacts.stdout_lines | default([]) | length) | int }}"
+          pass: >-
+            {{
+              (task6_wazuh_dashboard_http.stdout | default('000') | trim) in ['200','302','401','403']
+              and (task6_misp_http.stdout | default('000') | trim) in ['200','302','401','403']
+              and (task6_thehive_status_http.stdout | default('000') | trim) in ['200','302']
+              and (task6_cortex_status_http.stdout | default('000') | trim) in ['200','302','401','403','404']
+              and (task6_velociraptor_api_http.stdout | default('000') | trim) in ['200','401','403']
+              and ((task6_clients_query.stdout | from_json | default([])) | length) >= 1
+              and ((task6_socaac_artifacts.stdout_lines | default([])) | length) >= 1
+            }}
+
+    - name: "Task 6: Write validation report"
+      copy:
+        dest: /tmp/task6_soc_workflow_validation.txt
+        content: |
+          END-TO-END SOC WORKFLOW VALIDATION - TASK 6
+          ===========================================
+
+          Test ID: {{ task6_results.test_id }}
+          Timestamp: {{ task6_results.timestamp }}
+          Runner: {{ task6_results.runner }}
+
+          PIPELINE CHECKS (Reachability)
+          - Wazuh Dashboard ({{ task6_wazuh_dashboard_url }}): HTTP {{ task6_results.wazuh_dashboard_http }}
+          - Wazuh API ({{ task6_wazuh_api_url }}): HTTP {{ task6_results.wazuh_api_http }}
+          - MISP ({{ task6_misp_base_url }}): HTTP {{ task6_results.misp_http }}
+          - TheHive status ({{ task6_thehive_url }}/api/status): HTTP {{ task6_results.thehive_status_http }}
+          - Cortex status ({{ task6_cortex_url }}/api/status): HTTP {{ task6_results.cortex_status_http }}
+          - Velociraptor API ({{ task6_velociraptor_api_base }}/api/v1/users/me): HTTP {{ task6_results.velociraptor_api_http }}
+
+          WORKFLOW CHECKS
+          - TheHive Auth (API key): {{ 'PASS' if task6_results.thehive_auth_ok else 'SKIP/FAIL' }}
+          - Velociraptor Clients Enrolled: {{ task6_results.client_count }}
+          - Client Hostnames: {{ task6_results.client_hostnames | join(', ') }}
+          - SOCaaC Artifacts Available: {{ task6_results.socaac_artifact_count }}
+          - Artifacts:
+            {{ task6_results.socaac_artifacts | join('\n            ') }}
+
+          OVERALL:
+          {{ '✅ PASS — end-to-end SOC pipeline is reachable and ready' if task6_results.pass else '⚠️ PARTIAL/FAIL — investigate failing component(s) above' }}
+
+    - name: "Task 6: Display completion summary"
+      debug:
+        msg: |
+          ✅ TASK 6 COMPLETE
+          Overall: {{ 'PASS' if task6_results.pass else 'PARTIAL/FAIL' }}
+          Wazuh={{ task6_results.wazuh_dashboard_http }}, MISP={{ task6_results.misp_http }}, TheHive={{ task6_results.thehive_status_http }}, Cortex={{ task6_results.cortex_status_http }}, Velociraptor={{ task6_results.velociraptor_api_http }}
+          Clients={{ task6_results.client_count }}, SOCaaC Artifacts={{ task6_results.socaac_artifact_count }}
+
+  post_tasks:
+    - name: "Task 6: Save workflow stages"
+      copy:
+        content: "{{ soc_workflow | to_nice_yaml }}"
+        dest: /tmp/task6_soc_workflow_stages.yaml
+
+    - name: "Task 6: Save results"
+      copy:
+        content: "{{ task6_results | to_nice_yaml }}"
+        dest: /tmp/task6_soc_workflow_results.yaml

@@ -1,0 +1,11 @@
+---
+- name: reload systemd
+  systemd:
+    daemon_reload: true
+  become: true
+
+- name: restart velociraptor
+  systemd:
+    name: velociraptor
+    state: restarted
+  become: true

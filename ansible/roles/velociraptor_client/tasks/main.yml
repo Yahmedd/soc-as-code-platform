@@ -1,0 +1,104 @@
+---
+# Velociraptor Client (Task 2)
+
+- name: Assert EDR server exists in inventory
+  assert:
+    that:
+      - groups['edr_servers'] is defined
+      - (groups['edr_servers'] | length) > 0
+    fail_msg: "Task 2 requires an `edr_servers` group with at least one host (Velociraptor server)."
+
+- name: Set Velociraptor server source host
+  set_fact:
+    velociraptor_client_config_source_host: "{{ groups['edr_servers'][0] }}"
+
+- name: Ensure Velociraptor client directories exist
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ velociraptor_client_install_dir }}"
+    - "{{ velociraptor_client_config_dir }}"
+    - "{{ velociraptor_client_log_dir }}"
+  become: true
+
+- name: Fail when architecture not amd64
+  fail:
+    msg: "This role currently supports amd64/x86_64 only (got ansible_architecture={{ ansible_architecture }})."
+  when: ansible_architecture not in ['x86_64', 'amd64']
+
+- name: Download Velociraptor client binary (Linux amd64)
+  get_url:
+    url: "https://github.com/Velocidex/velociraptor/releases/download/v{{ velociraptor_version }}/velociraptor-v{{ velociraptor_version }}-linux-amd64"
+    dest: "{{ velociraptor_client_install_dir }}/velociraptor"
+    mode: '0755'
+  become: true
+  when: ansible_os_family in ['Debian', 'RedHat']
+
+- name: Generate client config from server config (once)
+  command: "/opt/velociraptor/velociraptor --config /opt/velociraptor/server.config.yaml config client"
+  register: _velociraptor_client_config
+  changed_when: false
+  no_log: true
+  delegate_to: "{{ velociraptor_client_config_source_host }}"
+  become: true
+  run_once: true
+
+- name: Publish client config for all endpoint hosts
+  set_fact:
+    velociraptor_client_config_yaml: "{{ _velociraptor_client_config.stdout }}"
+  delegate_to: localhost
+  delegate_facts: true
+  no_log: true
+  run_once: true
+
+- name: Install client configuration
+  copy:
+    dest: "{{ velociraptor_client_config_path }}"
+    content: "{{ hostvars['localhost'].velociraptor_client_config_yaml }}"
+    mode: '0600'
+  become: true
+  no_log: true
+
+- name: Create Velociraptor client systemd service
+  template:
+    src: velociraptor-client.service.j2
+    dest: "/etc/systemd/system/{{ velociraptor_client_service_name }}.service"
+    mode: '0644'
+  become: true
+  notify: reload systemd
+
+- name: Start and enable Velociraptor client
+  systemd:
+    name: "{{ velociraptor_client_service_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true
+
+- name: Verify endpoint can reach Velociraptor frontend
+  wait_for:
+    host: "{{ velociraptor_server_host }}"
+    port: "{{ velociraptor_server_frontend_port }}"
+    timeout: 30
+  become: false
+
+- name: Wait for client writeback file (client ID created)
+  stat:
+    path: "{{ velociraptor_client_writeback_path }}"
+  register: _velociraptor_writeback
+  retries: 12
+  delay: 5
+  until: _velociraptor_writeback.stat.exists
+  become: true
+
+- name: Collect service status
+  command: "systemctl is-active {{ velociraptor_client_service_name }}"
+  register: _velociraptor_client_active
+  changed_when: false
+  become: true
+
+- name: Task 2 status
+  debug:
+    msg: "✅ Velociraptor client running on {{ inventory_hostname }} (service={{ velociraptor_client_service_name }}, active={{ _velociraptor_client_active.stdout }})"

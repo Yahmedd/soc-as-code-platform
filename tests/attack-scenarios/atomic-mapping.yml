@@ -1,0 +1,82 @@
+# Atomic Red Team to Sprint 4 Scenario Mapping
+# Safe reference mapping for lab-only validation workflows.
+
+version: 1
+scope: Sprint-4-Testing-Validation
+
+scenarios:
+  - name: SSH Brute Force
+    atomic_techniques:
+      - id: T1110
+        name: Brute Force
+    expected_telemetry:
+      - failed SSH authentication events
+      - auth.log growth
+      - Wazuh authentication alerts
+      - Suricata network alerts
+
+  - name: Suspicious PowerShell Execution
+    atomic_techniques:
+      - id: T1059.001
+        name: PowerShell
+    expected_telemetry:
+      - process creation events
+      - command-line arguments
+      - Sysmon/Wazuh alerts
+
+  - name: Scheduled Task Persistence
+    atomic_techniques:
+      - id: T1053.005
+        name: Scheduled Task
+    expected_telemetry:
+      - task scheduler events
+      - registry changes
+      - persistence alerts
+
+  - name: Privilege Escalation
+    atomic_techniques:
+      - id: T1068
+        name: Exploitation for Privilege Escalation
+      - id: T1548
+        name: Abuse Elevation Control Mechanism
+    expected_telemetry:
+      - sudo/UAC activity
+      - privilege change alerts
+
+  - name: Log Clearing
+    atomic_techniques:
+      - id: T1070.001
+        name: Clear Windows Event Logs
+      - id: T1070.002
+        name: Clear Linux or Mac System Logs
+    expected_telemetry:
+      - audit log modification events
+      - log clearing alerts
+
+  - name: System Discovery
+    atomic_techniques:
+      - id: T1082
+        name: System Information Discovery
+      - id: T1016
+        name: System Network Configuration Discovery
+    expected_telemetry:
+      - discovery command telemetry
+      - command-line logs
+
+  - name: Credential Access
+    atomic_techniques:
+      - id: T1003
+        name: OS Credential Dumping
+    expected_telemetry:
+      - credential access alerts
+      - high-risk process execution events
+
+  - name: Suspicious Outbound Traffic
+    atomic_techniques:
+      - id: T1041
+        name: Exfiltration Over C2 Channel
+      - id: T1567
+        name: Exfiltration Over Web Service
+    expected_telemetry:
+      - network anomaly alerts
+      - egress traffic indicators

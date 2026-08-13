@@ -1,0 +1,674 @@
+---
+# Validate TheHive + Cortex Automated Enrichment Workflow
+# Tests: Case creation → Observable addition → Analyzer execution → Result retrieval
+#
+# Usage:
+#   cd ansible
+#   ANSIBLE_CONFIG=./ansible.cfg \
+#     ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/validate-thehive-cortex-enrichment.yml
+
+- name: Validate TheHive + Cortex Enrichment Workflow
+  hosts: case_management
+  gather_facts: false
+  become: no
+
+  vars:
+    ansible_become: false
+
+    # Prefer inventory variables (group_vars/case_management.yml)
+    # Run validator on TheHive host and prefer loopback (services may be bound to localhost).
+    thehive_url: "http://127.0.0.1:9000"
+    thehive_api_key_value: "{{ thehive_api_key | default(lookup('env', 'THEHIVE_API_KEY')) | default('') }}"
+    thehive_org_value: "{{ thehive_organisation | default(lookup('env', 'THEHIVE_ORG')) | default('PORTFOLIO_ORG') }}"
+
+    cortex_url_value: "http://127.0.0.1:9001"
+    cortex_api_key_value: "{{ cortex_api_key | default(lookup('env', 'CORTEX_API_KEY')) | default('') }}"
+    cortex_org_value: "{{ cortex_org | default(lookup('env', 'CORTEX_ORG')) | default('PORTFOLIO_ORG') }}"
+    test_case_title: "Enrichment Validation Test - {{ lookup('pipe', 'date \"+%Y%m%d_%H%M%S\"') }}"
+    test_observable_ip: "192.0.2.1"
+    test_observable_domain: "malicious-test.example.com"
+    test_observable_hash: "d41d8cd98f00b204e9800998ecf8427e"
+
+  pre_tasks:
+    - name: Set test ID and timestamp
+      ansible.builtin.set_fact:
+        test_id: "enrichment_{{ now(utc=True, fmt='%s') }}"
+        timestamp: "{{ now(utc=True) }}"
+
+    - name: Create results directory
+      ansible.builtin.file:
+        path: "/tmp/enrichment_validation_{{ test_id }}"
+        state: directory
+
+    - name: Assert required API settings exist
+      ansible.builtin.assert:
+        that:
+          - thehive_url | length > 0
+          - thehive_api_key_value | length > 0
+          - thehive_org_value | length > 0
+        fail_msg: >-
+          Missing one of required variables:
+          thehive_base_url/thehive_api_key/thehive_organisation.
+      no_log: false
+
+    - name: Preflight | TheHive status endpoint
+      ansible.builtin.uri:
+        url: "{{ thehive_url }}/api/status"
+        method: GET
+        status_code: [200]
+        timeout: 10
+      register: thehive_status
+      retries: 3
+      delay: 2
+      until: thehive_status.status == 200
+
+    - name: Preflight | TheHive authentication (API key)
+      ansible.builtin.uri:
+        url: "{{ thehive_url }}/api/user/current"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ thehive_api_key_value }}"
+          X-Organisation: "{{ thehive_org_value }}"
+        status_code: [200]
+        timeout: 15
+      register: thehive_auth
+      retries: 3
+      delay: 2
+      until: thehive_auth.status == 200
+      no_log: false
+
+    - name: Preflight | Cortex status endpoint
+      ansible.builtin.uri:
+        url: "{{ cortex_url_value }}/api/status"
+        method: GET
+        status_code: [200]
+        timeout: 10
+      register: cortex_status
+      retries: 3
+      delay: 2
+      until: cortex_status.status == 200
+      when: cortex_api_key_value | length > 0
+
+  tasks:
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 1: Create Test Case in TheHive
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 1: Create test case in TheHive"
+      block:
+        - name: Create case JSON payload
+          ansible.builtin.set_fact:
+            case_payload:
+              title: "{{ test_case_title }}"
+              description: "Automated enrichment validation test - {{ test_id }}"
+              severity: 2
+              tlp: 2
+              tags:
+                - "enrichment-test"
+                - "automated"
+
+        - name: POST /api/v1/case - Create test case
+          ansible.builtin.uri:
+            url: "{{ thehive_url }}/api/v1/case"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ thehive_api_key_value }}"
+              X-Organisation: "{{ thehive_org_value }}"
+              Content-Type: "application/json"
+            body_format: json
+            body: "{{ case_payload }}"
+            status_code: [200, 201]
+            timeout: 30
+          register: create_case_response
+          retries: 3
+          delay: 2
+          no_log: false
+
+        - name: Extract case ID
+          ansible.builtin.set_fact:
+            test_case_id: "{{ create_case_response.json._id | default(create_case_response.json.id) }}"
+
+        - name: Save case creation response
+          ansible.builtin.copy:
+            content: "{{ create_case_response.json | to_nice_json }}"
+            dest: "/tmp/enrichment_validation_{{ test_id }}/01_case_created.json"
+
+        - name: Log case creation
+          ansible.builtin.debug:
+            msg: "✓ Case created: {{ test_case_id }}"
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 2: Add Test Observables to Case
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 2: Add test observables to case"
+      block:
+        - name: Create observables list
+          ansible.builtin.set_fact:
+            test_observables:
+              - data: "{{ test_observable_ip }}"
+                dataType: "ip"
+                message: "Test IP for VirusTotal and AbuseIPDB analysis"
+              - data: "{{ test_observable_domain }}"
+                dataType: "domain"
+                message: "Test domain for VirusTotal analysis"
+              - data: "{{ test_observable_hash }}"
+                dataType: "hash"
+                message: "Test hash (MD5) for VirusTotal analysis"
+
+        - name: "Add observables to case ({{ test_observables | length }} items)"
+          ansible.builtin.uri:
+            url: "{{ thehive_url }}/api/v1/case/{{ test_case_id }}/observable"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ thehive_api_key_value }}"
+              X-Organisation: "{{ thehive_org_value }}"
+              Content-Type: "application/json"
+            body_format: json
+            body: "{{ item }}"
+            status_code: [200, 201]
+            timeout: 30
+          register: add_observable_response
+          loop: "{{ test_observables }}"
+          retries: 3
+          delay: 1
+          no_log: false
+
+        - name: Build observable IDs list
+          ansible.builtin.set_fact:
+            test_observable_ids: >-
+              {{
+                (test_observable_ids | default([]))
+                + [ ((item.json | first)._id | default((item.json | first).id | default(''))) ]
+              }}
+          loop: "{{ add_observable_response.results }}"
+          no_log: false
+
+        - name: Normalize observable IDs list
+          ansible.builtin.set_fact:
+            test_observable_ids: "{{ (test_observable_ids | default([])) | reject('equalto', '') | list }}"
+
+        - name: Save observables response
+          ansible.builtin.copy:
+            content: "{{ add_observable_response.results | map(attribute='json') | list | to_nice_json }}"
+            dest: "/tmp/enrichment_validation_{{ test_id }}/02_observables_added.json"
+
+        - name: Log observable addition
+          ansible.builtin.debug:
+            msg: "✓ Added {{ test_observable_ids | length }} observables: {{ test_observable_ids | join(', ') }}"
+
+    - name: Assert Cortex API settings exist (required for enrichment phases)
+      ansible.builtin.assert:
+        that:
+          - cortex_url_value | length > 0
+          - cortex_api_key_value | length > 0
+          - cortex_org_value | length > 0
+        fail_msg: >-
+          Cortex API settings are missing. Provide `cortex_api_key`/`cortex_org` in inventory,
+          or export `CORTEX_API_KEY` (and optionally `CORTEX_ORG`, `CORTEX_URL`) in the shell
+          before running this playbook.
+      no_log: false
+
+    - name: "GET /api/organization - List Cortex organizations"
+      ansible.builtin.uri:
+        url: "{{ cortex_url_value }}/api/organization"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ cortex_api_key_value }}"
+        status_code: [200, 403]
+        timeout: 30
+        return_content: true
+      register: cortex_orgs_response
+      no_log: false
+
+    - name: Derive Cortex organization ID (best-effort)
+      ansible.builtin.set_fact:
+        cortex_orgs_list: >-
+          {{
+            (
+              cortex_orgs_response.json
+              if (cortex_orgs_response.json is iterable and (cortex_orgs_response.json is not mapping) and (cortex_orgs_response.json is not string))
+              else []
+            )
+            | select('mapping')
+            | list
+          }}
+        cortex_org_id_value: >-
+          {{
+            (
+              ((cortex_orgs_list | default([]))
+              | selectattr('name', 'equalto', cortex_org_value)
+              | map(attribute='id')
+              | first)
+              | default(
+                ((cortex_orgs_list | default([]))
+                | selectattr('name', 'equalto', cortex_org_value)
+                | map(attribute='_id')
+                | first)
+              )
+            )
+            | default(cortex_org_value)
+          }}
+
+    - name: Save Cortex organizations evidence
+      ansible.builtin.copy:
+        content: "{{ {'requested_org': cortex_org_value, 'derived_org_id': cortex_org_id_value, 'http_status': cortex_orgs_response.status | default('N/A'), 'organizations': cortex_orgs_response.json | default([])} | to_nice_json }}"
+        dest: "/tmp/enrichment_validation_{{ test_id }}/03a_cortex_organizations.json"
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 3: Get Available Cortex Analyzers
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 3: Get available Cortex analyzers for our org"
+      block:
+        - name: "GET /api/organization/analyzer - List org analyzers"
+          ansible.builtin.uri:
+            url: "{{ cortex_url_value }}/api/organization/analyzer"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ cortex_api_key_value }}"
+            status_code: [200]
+            timeout: 30
+          register: cortex_analyzers_response
+          retries: 3
+          delay: 1
+          no_log: false
+
+        - name: Extract analyzer IDs and names
+          ansible.builtin.set_fact:
+            available_analyzers: "{{ cortex_analyzers_response.json | map(attribute='analyzerDefinitionId') | list }}"
+            analyzer_map: "{{ cortex_analyzers_response.json | map(attribute='name') | list }}"
+
+        - name: Save analyzers list
+          ansible.builtin.copy:
+            content: "{{ cortex_analyzers_response.json | to_nice_json }}"
+            dest: "/tmp/enrichment_validation_{{ test_id }}/03_available_analyzers.json"
+
+        - name: Log available analyzers
+          ansible.builtin.debug:
+            msg: "✓ Found {{ available_analyzers | length }} analyzers: {{ analyzer_map | join(', ') }}"
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 4: Execute Cortex Analyzers on Observables
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 4: Trigger Cortex analyzer jobs on observables"
+      block:
+        - name: "Build analyzer job payloads for each observable"
+          ansible.builtin.set_fact:
+            analyzer_jobs: []
+
+        - name: "Trigger VirusTotal analyzer on test_observable_ip (AbuseIPDB)"
+          block:
+            - name: Find AbuseIPDB analyzer definition ID
+              ansible.builtin.set_fact:
+                abuseipdb_analyzer_def_id: "{{ cortex_analyzers_response.json | selectattr('name', 'equalto', 'AbuseIPDB') | map(attribute='analyzerDefinitionId') | first }}"
+
+            - name: "POST /api/organization/analyzer/{{ abuseipdb_analyzer_def_id }} - Execute AbuseIPDB"
+              ansible.builtin.uri:
+                url: "{{ cortex_url_value }}/api/organization/analyzer/{{ abuseipdb_analyzer_def_id }}"
+                method: POST
+                headers:
+                  Authorization: "Bearer {{ cortex_api_key_value }}"
+                  Content-Type: "application/json"
+                body_format: json
+                body:
+                  observable:
+                    dataType: "ip"
+                    data: "{{ test_observable_ip }}"
+                status_code: [200, 201, 400, 401, 403, 404, 500]
+                timeout: 30
+                return_content: true
+              register: abuseipdb_job_response
+              retries: 3
+              delay: 1
+              no_log: false
+
+            - name: Fail if AbuseIPDB analyzer job could not be started
+              ansible.builtin.set_fact:
+                validation_errors: >-
+                  {{
+                    (validation_errors | default([]))
+                    + [
+                      'Cortex AbuseIPDB run failed (def=' ~ abuseipdb_analyzer_def_id ~ ', HTTP ' ~ (abuseipdb_job_response.status | default('N/A') | string) ~ '): '
+                      ~ (abuseipdb_job_response.json | default(abuseipdb_job_response.content | default('')) | string)
+                    ]
+                  }}
+              when: abuseipdb_job_response.status | default(0) not in [200, 201]
+
+            - name: Save AbuseIPDB run response (for evidence)
+              ansible.builtin.copy:
+                content: "{{ {'analyzerDefinitionId': abuseipdb_analyzer_def_id, 'status': abuseipdb_job_response.status | default('N/A'), 'response': abuseipdb_job_response.json | default(abuseipdb_job_response.content | default(''))} | to_nice_json }}"
+                dest: "/tmp/enrichment_validation_{{ test_id }}/04a_abuseipdb_run_response.json"
+
+        - name: "Trigger VirusTotal analyzer on observables"
+          block:
+            - name: Find VirusTotal analyzer ID
+              ansible.builtin.set_fact:
+                virustotal_analyzer_def_id: >-
+                  {{
+                    (
+                      cortex_analyzers_response.json
+                      | selectattr('name', 'equalto', 'VirusTotal_GetReport')
+                      | map(attribute='analyzerDefinitionId')
+                      | first
+                    )
+                    | default(
+                      cortex_analyzers_response.json
+                      | selectattr('name', 'search', '^VirusTotal_GetReport')
+                      | map(attribute='analyzerDefinitionId')
+                      | first
+                    )
+                  }}
+
+            - name: "Trigger VirusTotal on IP"
+              ansible.builtin.uri:
+                url: "{{ cortex_url_value }}/api/organization/analyzer/{{ virustotal_analyzer_def_id }}"
+                method: POST
+                headers:
+                  Authorization: "Bearer {{ cortex_api_key_value }}"
+                  Content-Type: "application/json"
+                body_format: json
+                body:
+                  observable:
+                    dataType: "ip"
+                    data: "{{ test_observable_ip }}"
+                status_code: [200, 201, 400, 401, 403, 404, 500]
+                timeout: 30
+                return_content: true
+              register: vt_ip_job_response
+              retries: 3
+              delay: 1
+              no_log: false
+
+            - name: Fail if VirusTotal IP job could not be started
+              ansible.builtin.set_fact:
+                validation_errors: >-
+                  {{
+                    (validation_errors | default([]))
+                    + [
+                      'Cortex VirusTotal(ip) run failed (def=' ~ virustotal_analyzer_def_id ~ ', HTTP ' ~ (vt_ip_job_response.status | default('N/A') | string) ~ '): '
+                      ~ (vt_ip_job_response.json | default(vt_ip_job_response.content | default('')) | string)
+                    ]
+                  }}
+              when: vt_ip_job_response.status | default(0) not in [200, 201]
+
+            - name: Save VirusTotal IP run response (for evidence)
+              ansible.builtin.copy:
+                content: "{{ {'analyzerDefinitionId': virustotal_analyzer_def_id, 'status': vt_ip_job_response.status | default('N/A'), 'response': vt_ip_job_response.json | default(vt_ip_job_response.content | default(''))} | to_nice_json }}"
+                dest: "/tmp/enrichment_validation_{{ test_id }}/04b_virustotal_ip_run_response.json"
+
+            - name: "Trigger VirusTotal on domain"
+              ansible.builtin.uri:
+                url: "{{ cortex_url_value }}/api/organization/analyzer/{{ virustotal_analyzer_def_id }}"
+                method: POST
+                headers:
+                  Authorization: "Bearer {{ cortex_api_key_value }}"
+                  Content-Type: "application/json"
+                body_format: json
+                body:
+                  observable:
+                    dataType: "domain"
+                    data: "{{ test_observable_domain }}"
+                status_code: [200, 201, 400, 401, 403, 404, 500]
+                timeout: 30
+                return_content: true
+              register: vt_domain_job_response
+              retries: 3
+              delay: 1
+              no_log: false
+
+            - name: Fail if VirusTotal domain job could not be started
+              ansible.builtin.set_fact:
+                validation_errors: >-
+                  {{
+                    (validation_errors | default([]))
+                    + [
+                      'Cortex VirusTotal(domain) run failed (def=' ~ virustotal_analyzer_def_id ~ ', HTTP ' ~ (vt_domain_job_response.status | default('N/A') | string) ~ '): '
+                      ~ (vt_domain_job_response.json | default(vt_domain_job_response.content | default('')) | string)
+                    ]
+                  }}
+              when: vt_domain_job_response.status | default(0) not in [200, 201]
+
+            - name: Save VirusTotal domain run response (for evidence)
+              ansible.builtin.copy:
+                content: "{{ {'analyzerDefinitionId': virustotal_analyzer_def_id, 'status': vt_domain_job_response.status | default('N/A'), 'response': vt_domain_job_response.json | default(vt_domain_job_response.content | default(''))} | to_nice_json }}"
+                dest: "/tmp/enrichment_validation_{{ test_id }}/04c_virustotal_domain_run_response.json"
+
+            - name: "Trigger VirusTotal on hash"
+              ansible.builtin.uri:
+                url: "{{ cortex_url_value }}/api/organization/analyzer/{{ virustotal_analyzer_def_id }}"
+                method: POST
+                headers:
+                  Authorization: "Bearer {{ cortex_api_key_value }}"
+                  Content-Type: "application/json"
+                body_format: json
+                body:
+                  observable:
+                    dataType: "hash"
+                    data: "{{ test_observable_hash }}"
+                status_code: [200, 201, 400, 401, 403, 404, 500]
+                timeout: 30
+                return_content: true
+              register: vt_hash_job_response
+              retries: 3
+              delay: 1
+              no_log: false
+
+            - name: Fail if VirusTotal hash job could not be started
+              ansible.builtin.set_fact:
+                validation_errors: >-
+                  {{
+                    (validation_errors | default([]))
+                    + [
+                      'Cortex VirusTotal(hash) run failed (def=' ~ virustotal_analyzer_def_id ~ ', HTTP ' ~ (vt_hash_job_response.status | default('N/A') | string) ~ '): '
+                      ~ (vt_hash_job_response.json | default(vt_hash_job_response.content | default('')) | string)
+                    ]
+                  }}
+              when: vt_hash_job_response.status | default(0) not in [200, 201]
+
+            - name: Save VirusTotal hash run response (for evidence)
+              ansible.builtin.copy:
+                content: "{{ {'analyzerDefinitionId': virustotal_analyzer_def_id, 'status': vt_hash_job_response.status | default('N/A'), 'response': vt_hash_job_response.json | default(vt_hash_job_response.content | default(''))} | to_nice_json }}"
+                dest: "/tmp/enrichment_validation_{{ test_id }}/04d_virustotal_hash_run_response.json"
+
+        - name: Save analyzer job responses
+          ansible.builtin.copy:
+            content: |
+              AbuseIPDB Job: {{ (abuseipdb_job_response.json | default({})) | to_nice_json }}
+              VirusTotal IP Job: {{ (vt_ip_job_response.json | default({})) | to_nice_json }}
+              VirusTotal Domain Job: {{ (vt_domain_job_response.json | default({})) | to_nice_json }}
+              VirusTotal Hash Job: {{ (vt_hash_job_response.json | default({})) | to_nice_json }}
+            dest: "/tmp/enrichment_validation_{{ test_id }}/04_analyzer_jobs_triggered.json"
+
+        - name: Log analyzer job execution
+          ansible.builtin.debug:
+            msg: |
+              ✓ Analyzer jobs triggered:
+                - AbuseIPDB on IP: {{ abuseipdb_job_response.json.id | default('pending') }}
+                - VirusTotal on IP: {{ vt_ip_job_response.json.id | default('pending') }}
+                - VirusTotal on Domain: {{ vt_domain_job_response.json.id | default('pending') }}
+                - VirusTotal on Hash: {{ vt_hash_job_response.json.id | default('pending') }}
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 5: Wait and Retrieve Analyzer Results
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 5: Poll for analyzer job results"
+      block:
+        - name: Wait 10 seconds for analyzers to process
+          ansible.builtin.pause:
+            seconds: 10
+
+        - name: "GET Cortex job results - AbuseIPDB"
+          ansible.builtin.uri:
+            url: "{{ cortex_url_value }}/api/job/{{ abuseipdb_job_response.json.id | default(abuseipdb_job_response.json._id) }}"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ cortex_api_key_value }}"
+            status_code: [200]
+            timeout: 30
+          register: abuseipdb_result
+          retries: 5
+          delay: 3
+          until: abuseipdb_result.json.status in ['Success', 'Failure']
+          no_log: false
+          when:
+            - abuseipdb_job_response.status | default(0) in [200, 201]
+            - abuseipdb_job_response.json is defined
+            - (abuseipdb_job_response.json.id | default(abuseipdb_job_response.json._id | default(''))) | length > 0
+
+        - name: Save AbuseIPDB result
+          ansible.builtin.copy:
+            content: "{{ abuseipdb_result.json | to_nice_json }}"
+            dest: "/tmp/enrichment_validation_{{ test_id }}/05_abuseipdb_result.json"
+          when: abuseipdb_result is defined and abuseipdb_result.json is defined
+
+        - name: Log AbuseIPDB result
+          ansible.builtin.debug:
+            msg: "✓ AbuseIPDB result: {{ abuseipdb_result.json.status }} ({{ abuseipdb_result.json.report.summary.abuseConfidenceScore | default('N/A') }}% abuse score)"
+          ignore_errors: true
+          when: abuseipdb_result is defined and abuseipdb_result.json is defined
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 6: Validate Enrichment Data in TheHive
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 6: Retrieve case with enriched observables from TheHive"
+      block:
+        - name: "GET /api/v1/case/{id} - Fetch case with observables"
+          ansible.builtin.uri:
+            url: "{{ thehive_url }}/api/v1/case/{{ test_case_id }}"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ thehive_api_key_value }}"
+              X-Organisation: "{{ thehive_org_value }}"
+            status_code: [200]
+            timeout: 30
+          register: final_case_response
+          retries: 3
+          delay: 2
+          no_log: false
+
+        - name: Save final case state
+          ansible.builtin.copy:
+            content: "{{ final_case_response.json | to_nice_json }}"
+            dest: "/tmp/enrichment_validation_{{ test_id }}/06_final_case_state.json"
+
+        - name: Log final case state
+          ansible.builtin.debug:
+            msg: "✓ Case retrieved: {{ test_case_id }} ({{ final_case_response.json.status | default('N/A') }})"
+
+    # ─────────────────────────────────────────────────────────────────────
+    # PHASE 7: Validation Summary
+    # ─────────────────────────────────────────────────────────────────────
+
+    - name: "PHASE 7: Generate enrichment validation summary"
+      block:
+        - name: Create validation summary
+          ansible.builtin.copy:
+            content: |
+              ═══════════════════════════════════════════════════════════════
+              THEHIVE + CORTEX ENRICHMENT WORKFLOW VALIDATION
+              ═══════════════════════════════════════════════════════════════
+              
+              Test ID: {{ test_id }}
+              Timestamp: {{ timestamp }}
+              
+              RESULTS:
+              ────────────────────────────────────────────────────────────────
+              
+              ✓ PHASE 1: Case Creation
+                - Case ID: {{ test_case_id }}
+                - Title: {{ test_case_title }}
+                - Status: Created successfully
+              
+              ✓ PHASE 2: Observable Addition
+                - Observables Added: {{ test_observable_ids | length }}
+                - IP: {{ test_observable_ip }}
+                - Domain: {{ test_observable_domain }}
+                - Hash (MD5): {{ test_observable_hash }}
+              
+              ✓ PHASE 3: Analyzer Discovery
+                - Available Analyzers: {{ available_analyzers | length }}
+                - Deployed: {{ analyzer_map | join(', ') }}
+              
+              ✓ PHASE 4: Analyzer Execution
+                - AbuseIPDB Job: {{ abuseipdb_job_response.json.id | default('Started') }}
+                - VirusTotal IP Job: {{ vt_ip_job_response.json.id | default('Started') }}
+                - VirusTotal Domain Job: {{ vt_domain_job_response.json.id | default('Started') }}
+                - VirusTotal Hash Job: {{ vt_hash_job_response.json.id | default('Started') }}
+              
+              ✓ PHASE 5: Analyzer Results
+                - AbuseIPDB Status: {{ abuseipdb_result.json.status | default('Pending') }}
+                - Abuse Confidence Score: {{ abuseipdb_result.json.report.summary.abuseConfidenceScore | default('N/A') }}%
+              
+              ✓ PHASE 6: TheHive Enrichment Validation
+                - Case Status: {{ final_case_response.json.status | default('N/A') }}
+                - Observables in Case: {{ final_case_response.json._extra.observableCount | default(0) }}
+              
+              ═══════════════════════════════════════════════════════════════
+              VALIDATION COMPLETE
+              
+              Evidence Files:
+              - 01_case_created.json
+              - 02_observables_added.json
+              - 03_available_analyzers.json
+              - 04_analyzer_jobs_triggered.json
+              - 05_abuseipdb_result.json
+              - 06_final_case_state.json
+              
+              Test Results Directory: /tmp/enrichment_validation_{{ test_id }}/
+              ═══════════════════════════════════════════════════════════════
+            dest: "/tmp/enrichment_validation_{{ test_id }}/07_VALIDATION_SUMMARY.txt"
+
+        - name: Display validation summary
+          ansible.builtin.debug:
+            msg: |
+              ╔═══════════════════════════════════════════════════════════════╗
+              ║  ✓ THEHIVE + CORTEX ENRICHMENT VALIDATION COMPLETE            ║
+              ╠═══════════════════════════════════════════════════════════════╣
+              ║  Test ID: {{ test_id }}
+              ║  Case: {{ test_case_id }}
+              ║  Observables: {{ test_observable_ids | length }}
+              ║  Analyzers Run: 4 (AbuseIPDB + VirusTotal x3)
+              ║  Results: {{ abuseipdb_result.json.status | default('Pending') }}
+              ╚═══════════════════════════════════════════════════════════════╝
+
+  post_tasks:
+    - name: Find evidence files on TheHive host
+      ansible.builtin.find:
+        paths: "/tmp/enrichment_validation_{{ test_id }}"
+        file_type: file
+      register: evidence_files
+
+    - name: Ensure local evidence folder exists
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../../screenshots/enrichment_validation_{{ test_id }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch evidence files into workspace screenshots/
+      ansible.builtin.fetch:
+        src: "{{ item.path }}"
+        dest: "{{ playbook_dir }}/../../screenshots/enrichment_validation_{{ test_id }}/"
+        flat: true
+      loop: "{{ evidence_files.files | default([]) }}"
+
+    - name: Display evidence location
+      ansible.builtin.debug:
+        msg:
+          - "Remote results: /tmp/enrichment_validation_{{ test_id }}"
+          - "Workspace results: {{ playbook_dir }}/../../screenshots/enrichment_validation_{{ test_id }}"
+
+    - name: Fail if enrichment validation encountered errors
+      ansible.builtin.fail:
+        msg: |-
+          Enrichment validation failed with the following errors:
+          - {{ (validation_errors | default([])) | join('\n- ') }}
+      when:
+        - validation_errors is defined
+        - validation_errors | length > 0

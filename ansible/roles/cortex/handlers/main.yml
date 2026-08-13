@@ -1,0 +1,19 @@
+- name: restart cortex
+  systemd:
+    name: cortex
+    state: restarted
+    daemon_reload: true
+  become: true
+
+- name: wait for cortex restart
+  wait_for:
+    port: 9001
+    host: "{{ ansible_host }}"
+    delay: 20
+    timeout: 300
+  become: true
+
+- name: reload systemd
+  systemd:
+    daemon_reload: true
+  become: true

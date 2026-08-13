@@ -1,0 +1,42 @@
+# Default Cortex configuration template
+# For full documentation, see: https://docs.strangebee.com/cortex/installation/configuration/
+
+# Secret key for session encryption
+play.http.secret.key="{{ cortex_secret }}"
+
+# Elasticsearch configuration
+search {
+  index = "cortex"
+  uri = "http://127.0.0.1:9200"
+}
+
+# HTTP server
+http.address = "0.0.0.0"
+http.port = 9001
+
+# Authentication
+auth {
+  provider = [local]
+  
+  # Default admin account
+  defaultUserDomain = "local"
+}
+
+# Analyzer sources
+analyzer {
+  # Local analyzer descriptors from cloned Cortex-Analyzers repository.
+  # Cortex 4 warns that this is deprecated, but it correctly scans directory trees.
+  path = ["/opt/Cortex-Analyzers/analyzers"]
+
+  # Keep official remote catalog as fallback.
+  urls = ["https://download.thehive-project.org/analyzers.json"]
+}
+
+responder {
+  urls = ["https://download.thehive-project.org/responders.json"]
+}
+
+# Job directory
+job {
+  directory = "/var/lib/cortex/jobs"
+}

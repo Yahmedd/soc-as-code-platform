@@ -1,0 +1,137 @@
+---
+# MISP Threat Intelligence Platform Configuration
+# Ansible group_vars for threat_intel hosts
+
+# ============================================================================
+# MISP VERSION & PATHS
+# ============================================================================
+
+# MISP Version (2.5 requires Ubuntu 24.04 / PHP 8)
+misp_version: '2.5'
+
+# Installation Paths
+misp_rootdir: /var/www/MISP
+misp_virtualenv: /var/www/MISP/venv
+
+# ============================================================================
+# WEB SERVER CONFIGURATION
+# ============================================================================
+
+# Web Server (apache2 or nginx)
+misp_webserver: 'apache2'
+misp_webserver_harden: true  # Enable security headers
+misp_servername: misp-01.portfolio.local
+misp_base_url: https://192.0.2.54
+misp_base_port: 443
+
+# ============================================================================
+# DATABASE CREDENTIALS
+# ============================================================================
+# IMPORTANT: Change these for production!
+
+misp_db_user: misp
+misp_db_pass: "<MISP_DB_PASSWORD>"  # TODO: Change for production
+
+# ============================================================================
+# ADMIN USER CONFIGURATION
+# ============================================================================
+# IMPORTANT: Change these for production!
+
+misp_web_user: admin@portfolio.local
+misp_web_pass: "<MISP_ADMIN_PASSWORD>"  # TODO: Change for production
+misp_email: soc@portfolio.local
+misp_email_contact: soc@portfolio.local
+misp_email_reply_to: misp-no-reply@portfolio.local
+
+# ============================================================================
+# ADDITIONAL USERS (optional)
+# ============================================================================
+# Role IDs: 1=admin, 2=OrgAdmin, 3=user, 4=publisher, 5=sync user, 6=readonly
+
+misp_webusers_list:
+  - { u: analyst@portfolio.local, p: '<ANALYST_PASSWORD>', email: analyst@portfolio.local, org: 1, role: 3 }  # User role
+  - { u: manager@portfolio.local, p: '<MANAGER_PASSWORD>', email: manager@portfolio.local, org: 1, role: 2 }  # OrgAdmin role
+
+# ============================================================================
+# MISP MODULES & FEATURES
+# ============================================================================
+
+# Enable MISP Modules (enrichment, import, export)
+misp_modules_enable: true
+
+# Enable LIEF (binary analysis framework)
+misp_lief_enable: true
+
+# ============================================================================
+# THREAT FEEDS CONFIGURATION
+# ============================================================================
+# Popular feed IDs:
+#   1 - CIRCL OSINT Feed (Luxembourg CERT)
+#   2 - The Botvrij.eu Data (botnet tracker)
+
+misp_enable_feeds:
+  - 1  # CIRCL OSINT Feed
+  - 2  # The Botvrij.eu Data
+
+# Feeds to fetch on first deployment (can take 30+ minutes)
+misp_fetch_feeds: []
+
+# ============================================================================
+# GPG CONFIGURATION
+# ============================================================================
+# For encrypted event sharing between organizations
+
+misp_gpg_email: "{{ misp_email }}"
+misp_gpg_pass: "<MISP_GPG_PASSWORD>"  # TODO: Change for production
+misp_gpg_homedir: "{{ misp_rootdir }}/.gnupg"
+
+# ============================================================================
+# SECURITY SETTINGS
+# ============================================================================
+
+# Session timeout (seconds)
+misp_secureauth_expire: 300
+
+# Minimum password length
+misp_passreq_lenth: 12
+
+# ============================================================================
+# PROXY CONFIGURATION
+# ============================================================================
+# Leave empty if no proxy required
+
+misp_proxy_scheme: ''
+misp_proxy_host: ''
+misp_proxy_port: 0
+misp_proxy_method: ''
+misp_proxy_user: ''
+misp_proxy_pass: ''
+
+# ============================================================================
+# SYSTEM CONFIGURATION
+# ============================================================================
+
+# Timezone
+tz: Europe/Paris  # TODO: Update to your timezone
+
+# Directories
+scriptsdir: /usr/local/bin
+backupdir: /var/_backup
+install_archives: /var/_install
+
+# ============================================================================
+# ADVANCED CONFIGURATION
+# ============================================================================
+
+# Git update behavior
+misp_git_update_force: false
+
+# PyMISP version
+misp_pymisp_version: 'v2.5.12'
+misp_latest_pymisp: false
+
+# PyMISP validation
+misp_pymisp_validation_fatal: true
+
+# Testing mode (disable for production)
+misp_testing: false

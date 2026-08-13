@@ -1,0 +1,37 @@
+---
+# Suricata custom-rule tuning defaults.
+# Override these in inventory/group_vars/host_vars as needed.
+
+# Port scan detection (SID 1000002)
+suricata_portscan_threshold_count: 20
+suricata_portscan_threshold_seconds: 10
+
+# Destination port set for port scan detection.
+# Examples: "any", "1:1024", "[21,22,23,25,53,80,110,143,443,445,3389]"
+suricata_portscan_dest_ports: any
+
+# Optional list of source IPs/CIDRs to EXCLUDE directly in the port scan rule.
+# Example: ["192.0.2.2"]
+suricata_portscan_excluded_src_ips: []
+
+# Optional list of source IPs/CIDRs to EXCLUDE directly in the infra access rules.
+# Example: ["192.0.2.0/24"]
+suricata_infra_access_excluded_src_ips: []
+
+# Optional list of source IPs/CIDRs to EXCLUDE directly in the beaconing rule.
+# Example: ["192.0.2.0/24"]
+suricata_beaconing_excluded_src_ips: []
+
+# Optional list of source IPs/CIDRs to EXCLUDE directly in the exfiltration rule.
+# Example: ["192.0.2.0/24"]
+suricata_exfil_excluded_src_ips: []
+
+# SSH brute force detection (SID 1000001)
+suricata_ssh_bruteforce_threshold_count: 10
+suricata_ssh_bruteforce_threshold_seconds: 60
+suricata_ssh_bruteforce_excluded_src_ips: []
+
+# Optional Wazuh/Suricata suppression rules (threshold.config).
+# These suppress alerts for specific SIDs from known benign sources.
+suricata_suppress_portscan_src_ips: []
+suricata_suppress_ssh_bruteforce_src_ips: []

@@ -1,0 +1,8 @@
+# Managed by Ansible (Suricata role)
+# This file is used for alert suppression/threshold tuning.
+
+# Suppress false positives from SOC infrastructure hosts
+suppress gen_id 1, sig_id 1000008, track by_src, ip {{ hostvars['suricata-01']['ansible_host'] }}
+suppress gen_id 1, sig_id 1000007, track by_src, ip {{ hostvars['suricata-01']['ansible_host'] }}
+suppress gen_id 1, sig_id 1000008, track by_src, ip {{ hostvars['wazuh-aio-01']['ansible_host'] }}
+suppress gen_id 1, sig_id 1000007, track by_src, ip {{ hostvars['wazuh-aio-01']['ansible_host'] }}

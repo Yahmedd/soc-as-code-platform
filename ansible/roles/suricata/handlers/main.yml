@@ -1,0 +1,9 @@
+- name: Restart suricata
+  shell: pkill -x suricata || true && sleep 2 && systemctl restart suricata
+  become: yes
+
+- name: restart wazuh agent
+  systemd:
+    name: wazuh-agent
+    state: restarted
+  become: yes

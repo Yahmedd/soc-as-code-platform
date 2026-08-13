@@ -1,0 +1,105 @@
+---
+# Shared variables for the SOCaaC production inventory.
+#
+# Single source of truth for our custom Suricata ISO 27001 rule messages
+# and the corresponding Wazuh promotion rules (levels).
+
+# Each entry corresponds to a Suricata custom rule SID (signature_id in eve.json).
+# Wazuh rules will match on alert.signature_id to avoid string drift.
+suricata_iso27001_custom_rules:
+  - sid: 1000001
+    msg: "ISO27001-A.9.4.2: SSH Brute Force Attempt"
+    wazuh_level: 12
+
+  - sid: 1000002
+    msg: "ISO27001-A.13.1.1: Port Scan Detected"
+    wazuh_level: 15
+
+  - sid: 1000003
+    msg: "ISO27001-A.13.1.1: ICMP Sweep Detected"
+    wazuh_level: 12
+
+  - sid: 1000004
+    msg: "ISO27001-A.12.6.1: SQL Injection Attempt"
+    wazuh_level: 12
+
+  - sid: 1000005
+    msg: "ISO27001-A.12.6.1: Path Traversal Attempt"
+    wazuh_level: 12
+
+  - sid: 1000006
+    msg: "ISO27001-A.12.2.1: Suspicious C2 Communication"
+    wazuh_level: 14
+
+  - sid: 1000007
+    msg: "ISO27001-A.12.2.1: Beaconing Behavior Detected"
+    wazuh_level: 14
+
+  - sid: 1000008
+    msg: "ISO27001-A.13.1.3: Large Data Transfer Out"
+    wazuh_level: 12
+
+  - sid: 1000009
+    msg: "ISO27001-A.13.1.3: DNS Tunneling Suspected"
+    wazuh_level: 14
+
+  - sid: 1000010
+    msg: "SOC: Unauthorized OpenSearch Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000011
+    msg: "SOC: Unauthorized Wazuh Dashboard Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000012
+    msg: "SOC: Unauthorized TheHive Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000013
+    msg: "SOC: Unauthorized MISP Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000014
+    msg: "ISO27001-A.8.1.3: Tor .onion DNS Lookup Detected"
+    wazuh_level: 12
+
+  - sid: 1000015
+    msg: "SOC: Unauthorized Grafana Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000016
+    msg: "SOC: Unauthorized Wazuh API Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000017
+    msg: "SOC: Unauthorized Cortex Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000018
+    msg: "SOC: Unauthorized Velociraptor Frontend Access Attempt"
+    wazuh_level: 14
+
+  - sid: 1000019
+    msg: "SOC: Unauthorized Velociraptor GUI Access Attempt"
+    wazuh_level: 14
+
+# -----------------------------------------------------------------------------
+# Suricata custom rule tuning
+# -----------------------------------------------------------------------------
+# Lower thresholds so scans generate fresh, real-time alerts for validation.
+# Adjust upward if you see too much noise.
+
+suricata_ssh_bruteforce_threshold_count: 10
+suricata_ssh_bruteforce_threshold_seconds: 60
+
+suricata_portscan_threshold_count: 3
+suricata_portscan_threshold_seconds: 10
+
+suricata_infra_access_threshold_count: 5
+suricata_infra_access_threshold_seconds: 60
+
+suricata_beaconing_threshold_count: 10
+suricata_beaconing_threshold_seconds: 120
+
+suricata_exfil_threshold_count: 20
+suricata_exfil_threshold_seconds: 60

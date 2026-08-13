@@ -1,0 +1,16 @@
+name: Custom.SOCaaC.FileModifications
+description: "SOCaaC: Find recently modified files (simple glob sweep)"
+author: "SOCaaC"
+type: CLIENT
+parameters:
+  - name: Globs
+    type: string
+    default: 'C:\\Users\\**\\*.txt'
+    description: "Glob pattern(s) to search (Windows paths)"
+sources:
+  - name: glob
+    precondition: SELECT OS From info() where OS = 'windows'
+    query: |
+      SELECT path, size, mtime
+      FROM glob(globs=Globs)
+      LIMIT 100

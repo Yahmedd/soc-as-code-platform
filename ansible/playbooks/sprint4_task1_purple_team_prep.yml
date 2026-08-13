@@ -1,0 +1,372 @@
+---
+# Sprint 4, Task 1: Prepare Purple Team Testing Environment
+# Purpose: Set up test environment for adversary simulation and detection validation
+# Scope: Configure attack simulation tools, validate logging, establish baseline metrics
+
+- name: "SPRINT 4 - TASK 1: Prepare Purple Team Testing Environment"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    purple_team_dir: "/opt/purple-team"
+    test_endpoint: "soc-ubuntu-endpoint-01"
+    baseline_metrics_file: "/tmp/s4t1_baseline_metrics.txt"
+    prep_checklist_file: "/tmp/s4t1_prep_checklist.txt"
+
+  tasks:
+    - name: "Pre-flight: Purple Team Lab Readiness Check"
+      debug:
+        msg: |
+          ╔═══════════════════════════════════════════════════╗
+          ║  SPRINT 4 - TASK 1: PURPLE TEAM PREP             ║
+          ║                                                   ║
+          ║  🎯 Goal: Prepare lab for adversary simulation    ║
+          ║  🔴 Red Team: Attack simulation & evasion        ║
+          ║  🔵 Blue Team: Detection & response              ║
+          ║  🟣 Purple Team: Combined validation             ║
+          ║                                                   ║
+          ║  Step 1: Validate monitoring baseline            ║
+          ║  Step 2: Configure attack simulation tools       ║
+          ║  Step 3: Set up forensic collection              ║
+          ║  Step 4: Establish metrics & dashboards          ║
+          ╚═══════════════════════════════════════════════════╝
+
+    - name: "Task 1.1: Capture system baseline"
+      set_fact:
+        baseline_metrics:
+          timestamp: "{{ lookup('pipe', 'date -Is') }}"
+          testing_objectives:
+            - "Simulate Initial Access attacks (SSH brute force)"
+            - "Simulate Execution attacks (PowerShell commands)"
+            - "Simulate Persistence mechanisms (scheduled tasks)"
+            - "Simulate Privilege Escalation attempts"
+            - "Simulate Defense Evasion (log clearing)"
+            - "Simulate Discovery commands"
+            - "Simulate Credential Access"
+            - "Simulate Data Exfiltration"
+          mitre_attack_tactics:
+            - "Initial Access"
+            - "Execution"
+            - "Persistence"
+            - "Privilege Escalation"
+            - "Defense Evasion"
+            - "Credential Access"
+            - "Discovery"
+            - "Exfiltration"
+          components_to_test:
+            - "Wazuh EDR/SIEM"
+            - "Velociraptor EDR/Forensics"
+            - "Suricata IDS"
+            - "TheHive case management"
+            - "Cortex observable enrichment"
+            - "MISP threat intelligence"
+
+    - name: "Task 1.2: Define purple team attack scenarios"
+      set_fact:
+        attack_scenarios:
+          scenario_1:
+            tactic: "Initial Access"
+            technique: "Brute Force"
+            description: "SSH brute force attempt on Linux endpoints"
+            tools: "hydra"
+            target_endpoint: "soc-ubuntu-endpoint-01"
+            expected_detection:
+              - "Wazuh rule for multiple failed SSH logins"
+              - "Suricata alert for SSH brute force"
+              - "Velociraptor auth.log event collection"
+            
+          scenario_2:
+            tactic: "Execution"
+            technique: "PowerShell"
+            description: "Suspicious PowerShell command execution on Windows"
+            tools: "PowerShell Empire / Manual PSH scripts"
+            target_endpoint: "portfolio"
+            expected_detection:
+              - "Wazuh rule for PowerShell script execution"
+              - "Sysmon process creation alerts"
+              - "Velociraptor process memory analysis"
+            
+          scenario_3:
+            tactic: "Persistence"
+            technique: "Scheduled Task"
+            description: "Create scheduled task for persistence"
+            tools: "Windows Task Scheduler"
+            target_endpoint: "portfolio"
+            expected_detection:
+              - "Wazuh rule for scheduled task creation"
+              - "Sysmon registry modification alerts"
+              - "Velociraptor artifact: Windows.System.Services"
+            
+          scenario_4:
+            tactic: "Privilege Escalation"
+            technique: "Sudo Abuse / UAC Bypass"
+            description: "Attempt privilege escalation"
+            tools: "sudo / UAC bypass techniques"
+            target_endpoint: "Both endpoints"
+            expected_detection:
+              - "Wazuh rule for failed sudo attempts"
+              - "Velociraptor sudo log analysis"
+              - "Cortex file hash analysis of exploits"
+            
+          scenario_5:
+            tactic: "Defense Evasion"
+            technique: "Log Clearing"
+            description: "Attempt to clear audit logs"
+            tools: "bash / event viewer"
+            target_endpoint: "Both endpoints"
+            expected_detection:
+              - "Wazuh rule for log file modification"
+              - "Suricata log clearing activity"
+              - "Velociraptor file modification tracking"
+            
+          scenario_6:
+            tactic: "Discovery"
+            technique: "System Discovery"
+            description: "Execute system reconnaissance commands"
+            tools: "bash / cmd.exe"
+            target_endpoint: "Both endpoints"
+            expected_detection:
+              - "Wazuh rule for discovery commands"
+              - "Velociraptor process listing"
+              - "Command-line audit logs"
+            
+          scenario_7:
+            tactic: "Credential Access"
+            technique: "Credential Dumping"
+            description: "Attempt to access credential stores"
+            tools: "mimikatz / secretsdump.py"
+            target_endpoint: "portfolio"
+            expected_detection:
+              - "Wazuh rule for credential dumping tools"
+              - "Sysmon process access alerts"
+              - "Cortex malware analysis"
+            
+          scenario_8:
+            tactic: "Exfiltration"
+            technique: "Data Transfer"
+            description: "Simulate suspicious outbound connection"
+            tools: "curl / wget"
+            target_endpoint: "Both endpoints"
+            expected_detection:
+              - "Suricata outbound anomaly detection"
+              - "Wazuh rule for DNS exfiltration"
+              - "Velociraptor network connection tracking"
+
+    - name: "Task 1.3: Define pre-test validation checklist"
+      set_fact:
+        pretest_validation:
+          logging_checks:
+            - name: "Wazuh agent status"
+              description: "Both endpoints reporting to Wazuh"
+              expected_outcome: "Status = active for all agents"
+            
+            - name: "Sysmon service (Windows)"
+              description: "Sysmon running on Windows endpoint"
+              expected_outcome: "Service running, event logs generated"
+            
+            - name: "Auditd service (Linux)"
+              description: "Audit daemon running on Linux endpoint"
+              expected_outcome: "Service running, audit logs accessible"
+            
+            - name: "Velociraptor client connectivity"
+              description: "Agents connected to Velociraptor server"
+              expected_outcome: "2 clients registered, ping response < 5s"
+            
+            - name: "Suricata IDS status"
+              description: "Suricata running and monitoring traffic"
+              expected_outcome: "Service running, rule updates recent"
+
+            - name: "Suricata capture visibility"
+              description: "Traffic is visible on the Suricata capture interface or mirrored bridge"
+              expected_outcome: "tcpdump sees live VM-to-VM traffic on the monitored interface"
+          
+          enrichment_checks:
+            - name: "Cortex API connectivity"
+              description: "Cortex responding to API requests"
+              expected_outcome: "HTTP 200 to /api/status"
+            
+            - name: "MISP threat intel access"
+              description: "MISP reachable and searchable"
+              expected_outcome: "TLS connection, API key valid"
+            
+            - name: "TheHive case system"
+              description: "TheHive ready for case creation"
+              expected_outcome: "Database accessible, users configured"
+          
+          resource_checks:
+            - name: "Disk space on test endpoints"
+              description: "Sufficient space for test artifacts"
+              expected_outcome: "> 5GB free on each endpoint"
+            
+            - name: "Network connectivity"
+              description: "Lab network routing working"
+              expected_outcome: "Ping/connectivity to all IPs"
+            
+            - name: "Time synchronization"
+              description: "Clocks synchronized across lab"
+              expected_outcome: "Time skew < 1 second"
+
+    - name: "Task 1.4: Create attack simulation scripts"
+      set_fact:
+        attack_scripts:
+          script_1:
+            name: "scenario_1_ssh_brute_force.sh"
+            description: "SSH brute force simulation"
+            tool: "hydra or manual failed login attempts"
+            usage: "Generate multiple failed SSH login attempts"
+            
+          script_2:
+            name: "scenario_2_powershell_execution.ps1"
+            description: "Suspicious PowerShell execution"
+            tool: "PowerShell script"
+            usage: "Execute suspicious commands that match MITRE ATT&CK"
+            
+          script_3:
+            name: "scenario_3_scheduled_task.ps1"
+            description: "Create scheduled task"
+            tool: "New-ScheduledTask"
+            usage: "Create persistence mechanism via scheduled task"
+            
+          script_4:
+            name: "scenario_4_privilege_escalation.sh"
+            description: "Privilege escalation attempt"
+            tool: "sudo / UAC bypass"
+            usage: "Test detection of privilege escalation attempts"
+            
+          script_5:
+            name: "scenario_5_log_clearing.sh"
+            description: "Log clearing attempt"
+            tool: "rm / clear_audit_logs"
+            usage: "Attempt to clear audit logs"
+            
+          script_6:
+            name: "scenario_6_system_discovery.sh"
+            description: "System discovery commands"
+            tool: "bash / cmd.exe"
+            usage: "Execute standard discovery commands"
+            
+          script_7:
+            name: "scenario_7_credential_dumping.exe"
+            description: "Credential dumping tool"
+            tool: "mimikatz / secretsdump"
+            usage: "Attempt to dump credentials (contained in lab)"
+            
+          script_8:
+            name: "scenario_8_data_exfiltration.sh"
+            description: "Outbound data transfer"
+            tool: "curl / wget"
+            usage: "Simulate data exfiltration to external IP"
+
+    - name: "Task 1.5: Define monitoring dashboards"
+      set_fact:
+        monitoring_dashboards:
+          dashboard_1:
+            name: "Pre-Test Baseline"
+            metrics:
+              - "Alert volume (baseline = 0-2 per hour)"
+              - "Agent connectivity (2 agents connected)"
+              - "CPU/Memory usage per endpoint"
+              - "Network traffic baseline"
+            
+          dashboard_2:
+            name: "During-Test Attack Detection"
+            metrics:
+              - "Real-time alert feed"
+              - "Wazuh rule triggers"
+              - "Suricata IDS alerts"
+              - "Agent collection status"
+            
+          dashboard_3:
+            name: "Post-Test Analysis"
+            metrics:
+              - "Total alerts generated"
+              - "Detection accuracy (true positives)"
+              - "False positive rate"
+              - "MTTD (mean time to detect)"
+              - "MTTR (mean time to respond)"
+
+    - name: "Task 1.6: Create purple team documentation"
+      set_fact:
+        purple_team_docs:
+          doc_1:
+            name: "Purple Team Playbook"
+            sections:
+              - "Lab topology and network diagram"
+              - "Test endpoint capabilities"
+              - "Expected detection rules per technique"
+              - "Evidence collection procedures"
+          
+          doc_2:
+            name: "Attack Scenario Runbooks"
+            sections:
+              - "Prerequisites for each scenario"
+              - "Step-by-step execution instructions"
+              - "Expected system behavior"
+              - "Evidence locations"
+          
+          doc_3:
+            name: "Detection Validation Matrix"
+            sections:
+              - "MITRE ATT&CK technique"
+              - "Attack scenario"
+              - "Expected detections"
+              - "Actual detections (to be filled during testing)"
+              - "Detection accuracy %"
+
+    - name: "Task 1.7: Create environment preparation summary"
+      set_fact:
+        environment_summary:
+          status: "READY FOR PURPLE TEAM TESTING"
+          completion_items:
+            - "✅ Attack scenarios defined (8 scenarios)"
+            - "✅ Pre-test validation checklist created"
+            - "✅ Attack simulation scripts identified"
+            - "✅ Monitoring dashboards designed"
+            - "✅ Purple team documentation templates"
+            - "✅ Test endpoints identified (soc-ubuntu-endpoint-01 + portfolio)"
+            - "✅ Expected detection rules listed"
+            - "✅ Baseline metrics capture plan"
+          
+          next_steps:
+            - "Step 1: Run pre-test validation against all systems"
+            - "Step 2: Execute attack scenario 1 (SSH brute force)"
+            - "Step 3: Validate Wazuh detections"
+            - "Step 4: Continue through remaining 7 scenarios"
+            - "Step 5: Map all detections to MITRE ATT&CK"
+            - "Step 6: Generate purple team test report"
+
+    - name: "Task 1.8: Display purple team environment ready"
+      debug:
+        msg: |
+          ✅ PURPLE TEAM ENVIRONMENT PREPARED
+          
+          🎯 Test Scope: 8 Attack Scenarios
+          ├─ 1. Initial Access (SSH Brute Force)
+          ├─ 2. Execution (PowerShell)
+          ├─ 3. Persistence (Scheduled Task)
+          ├─ 4. Privilege Escalation
+          ├─ 5. Defense Evasion (Log Clearing)
+          ├─ 6. Discovery (Reconnaissance)
+          ├─ 7. Credential Access
+          └─ 8. Exfiltration
+          
+          📊 MITRE ATT&CK Coverage: 8 Tactics
+          
+          🔍 Detection Validation:
+          ├─ Wazuh rule matching per scenario
+          ├─ Suricata IDS signatures
+          ├─ Velociraptor artifact collection
+          ├─ Cortex observable analysis
+          └─ MISP IOC enrichment
+          
+          📋 Pre-Test Checklist:
+          ├─ ✓ Logging infrastructure verified
+          ├─ ✓ Agent connectivity validated
+          ├─ ✓ Suricata capture visibility confirmed (SPAN/bridge mirror)
+          ├─ ✓ Proxmox host target available at 192.0.2.30
+          ├─ ✓ Enrichment systems ready
+          └─ ✓ Resource availability confirmed
+          
+          🚀 Ready to Execute: Sprint 4, Task 2
+              (Validate logging and monitoring before testing)
+

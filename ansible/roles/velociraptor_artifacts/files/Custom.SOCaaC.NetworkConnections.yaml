@@ -1,0 +1,10 @@
+name: Custom.SOCaaC.NetworkConnections
+description: "SOCaaC: Network connections and listening ports"
+author: "SOCaaC"
+type: CLIENT
+sources:
+  - name: netstat
+    query: |
+      SELECT pid, name, state, laddr, lport, raddr, rport
+      FROM netstat()
+      ORDER BY pid

@@ -1,0 +1,74 @@
+---
+- name: Ensure Velociraptor artifact definitions directory exists
+  file:
+    path: "{{ velociraptor_definitions_dir }}"
+    state: directory
+    mode: '0755'
+  become: true
+
+- name: Copy custom Velociraptor artifact definitions
+  copy:
+    src: "{{ item }}"
+    dest: "{{ velociraptor_definitions_dir }}/{{ item }}"
+    mode: '0644'
+  loop:
+    - Custom.SOCaaC.ProcessListing.yaml
+    - Custom.SOCaaC.NetworkConnections.yaml
+    - Custom.SOCaaC.FileModifications.yaml
+    - Custom.SOCaaC.EventLogAnalysis.yaml
+    - Custom.SOCaaC.RegistryAnalysis.yaml
+    - Custom.SOCaaC.MemoryAnalysis.yaml
+  become: true
+  notify: restart velociraptor
+
+- name: Install Velociraptor systemd unit (loads custom definitions)
+  template:
+    src: velociraptor.service.j2
+    dest: /etc/systemd/system/velociraptor.service
+    mode: '0644'
+  become: true
+  notify:
+    - reload systemd
+    - restart velociraptor
+
+- name: Ensure Velociraptor is enabled and running
+  systemd:
+    name: velociraptor
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true
+
+- name: Validate custom artifacts parse correctly
+  command: >-
+    /opt/velociraptor/velociraptor
+    --config /opt/velociraptor/server.config.yaml
+    --definitions {{ velociraptor_definitions_dir }}
+    artifacts show {{ item }}
+  loop:
+    - Custom.SOCaaC.ProcessListing
+    - Custom.SOCaaC.NetworkConnections
+    - Custom.SOCaaC.FileModifications
+    - Custom.SOCaaC.EventLogAnalysis
+    - Custom.SOCaaC.RegistryAnalysis
+    - Custom.SOCaaC.MemoryAnalysis
+  changed_when: false
+  become: true
+
+- name: List SOCaaC custom artifacts (verification)
+  shell: |
+    set -euo pipefail
+    /opt/velociraptor/velociraptor \
+      --config /opt/velociraptor/server.config.yaml \
+      --definitions {{ velociraptor_definitions_dir }} \
+      artifacts list \
+    | grep -E '^Custom\.SOCaaC\.'
+  args:
+    executable: /bin/bash
+  register: velociraptor_artifact_list
+  changed_when: false
+  become: true
+
+- name: Show installed artifact names
+  debug:
+    var: velociraptor_artifact_list.stdout_lines

@@ -1,0 +1,131 @@
+---
+- name: Validate MISP IOC ingestion (feeds)
+  hosts: threat_intel
+  become: true
+  gather_facts: true
+
+  vars:
+    misp_validate_recent_days: 7
+    misp_validate_types:
+      - ip-src
+      - ip-dst
+      - domain
+      - url
+      - md5
+      - sha256
+    misp_key_file: "{{ misp_rootdir | default('/var/www/MISP') }}/.ht_key"
+
+  tasks:
+    - name: Validate | HTTPS reachable (login page)
+      ansible.builtin.uri:
+        url: "{{ misp_base_url }}/users/login"
+        method: GET
+        validate_certs: false
+        return_content: false
+        status_code: [200, 302]
+      become: false
+
+    - name: Validate | DB | Detect 'deleted' column in attributes
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='misp' AND TABLE_NAME='attributes' AND COLUMN_NAME='deleted';"
+      args:
+        executable: /bin/bash
+      register: misp_db_has_attributes_deleted
+      changed_when: false
+
+    - name: Validate | DB | Detect 'deleted' column in events
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='misp' AND TABLE_NAME='events' AND COLUMN_NAME='deleted';"
+      args:
+        executable: /bin/bash
+      register: misp_db_has_events_deleted
+      changed_when: false
+
+    - name: Validate | DB | Total attributes
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM attributes{% if (misp_db_has_attributes_deleted.stdout | default('0') | trim | int) > 0 %} WHERE deleted = 0{% endif %};"
+        misp
+      args:
+        executable: /bin/bash
+      register: misp_db_attributes_total
+      changed_when: false
+
+    - name: Validate | DB | Recent attributes (last {{ misp_validate_recent_days }} days)
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM attributes WHERE timestamp >= UNIX_TIMESTAMP(NOW() - INTERVAL {{ misp_validate_recent_days }} DAY){% if (misp_db_has_attributes_deleted.stdout | default('0') | trim | int) > 0 %} AND deleted = 0{% endif %};"
+        misp
+      args:
+        executable: /bin/bash
+      register: misp_db_attributes_recent
+      changed_when: false
+
+    - name: Validate | DB | Total events
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM events{% if (misp_db_has_events_deleted.stdout | default('0') | trim | int) > 0 %} WHERE deleted = 0{% endif %};"
+        misp
+      args:
+        executable: /bin/bash
+      register: misp_db_events_total
+      changed_when: false
+
+    - name: Validate | DB | Recent events (last {{ misp_validate_recent_days }} days)
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT COUNT(*) FROM events WHERE timestamp >= UNIX_TIMESTAMP(NOW() - INTERVAL {{ misp_validate_recent_days }} DAY){% if (misp_db_has_events_deleted.stdout | default('0') | trim | int) > 0 %} AND deleted = 0{% endif %};"
+        misp
+      args:
+        executable: /bin/bash
+      register: misp_db_events_recent
+      changed_when: false
+
+    - name: Validate | Read MISP API key from key file
+      ansible.builtin.slurp:
+        src: "{{ misp_key_file }}"
+      register: misp_key_slurp
+      no_log: true
+
+    - name: Validate | Set fact misp_api_key
+      ansible.builtin.set_fact:
+        misp_api_key: "{{ (misp_key_slurp.content | b64decode | trim) }}"
+      no_log: true
+
+    - name: Validate | API | attributes/restSearch returns at least 1 attribute
+      ansible.builtin.uri:
+        url: "{{ misp_base_url }}/attributes/restSearch"
+        method: POST
+        validate_certs: false
+        body_format: json
+        headers:
+          Authorization: "{{ misp_api_key }}"
+          Accept: application/json
+          Content-Type: application/json
+        body:
+          returnFormat: json
+          limit: 1
+          type: "{{ misp_validate_types }}"
+      become: false
+      no_log: true
+      register: misp_attr_search
+
+    - name: Validate | Summarize counts (no IOC values)
+      ansible.builtin.debug:
+        msg:
+          - "MISP DB events total: {{ (misp_db_events_total.stdout | default('0') | trim | int) }}"
+          - "MISP DB events recent ({{ misp_validate_recent_days }}d): {{ (misp_db_events_recent.stdout | default('0') | trim | int) }}"
+          - "MISP DB attributes total: {{ (misp_db_attributes_total.stdout | default('0') | trim | int) }}"
+          - "MISP DB attributes recent ({{ misp_validate_recent_days }}d): {{ (misp_db_attributes_recent.stdout | default('0') | trim | int) }}"
+          - "MISP API restSearch HTTP status: {{ misp_attr_search.status | default('unknown') }}"
+
+    - name: Validate | Assert IOC ingestion exists (attributes total > 0)
+      ansible.builtin.assert:
+        that:
+          - (misp_db_attributes_total.stdout | default('0') | trim | int) > 0
+        fail_msg: >-
+          No attributes found in MISP database. This usually means feeds were not fetched/imported yet,
+          or ingestion is failing. Re-run deploy playbook (feeds) and check MISP UI feed status.
+        success_msg: "IOC ingestion validated: attributes exist in MISP database."

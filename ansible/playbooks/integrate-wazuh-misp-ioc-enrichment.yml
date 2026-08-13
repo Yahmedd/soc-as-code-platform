@@ -1,0 +1,244 @@
+---
+# Integrate Wazuh with MISP for IOC enrichment.
+# Installs a custom Wazuh integration script that queries MISP /attributes/restSearch
+# and adds an <integration> block to ossec.conf.
+#
+# Usage:
+#   cd ansible
+#   ANSIBLE_CONFIG=./ansible.cfg \
+#     ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/integrate-wazuh-misp-ioc-enrichment.yml
+
+- name: Integrate Wazuh with MISP (IOC enrichment)
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  vars:
+    wazuh_ossec_conf_path: "/var/ossec/etc/ossec.conf"
+    wazuh_integration_dir: "/var/ossec/integrations"
+    wazuh_misp_enrich_script: "custom-misp-enrich.py"
+    wazuh_misp_enrich_script_path: "{{ wazuh_integration_dir }}/{{ wazuh_misp_enrich_script }}"
+    wazuh_misp_enrich_config_path: "/var/ossec/etc/custom-misp-enrich.json"
+    wazuh_misp_enrich_level: 10
+
+  tasks:
+    - name: Select MISP host from inventory
+      ansible.builtin.set_fact:
+        misp_host: "{{ (groups['threat_intel'] | default([]) | first) | default('misp-01') }}"
+
+    - name: Fail if MISP host not present in inventory
+      ansible.builtin.assert:
+        that:
+          - misp_host in hostvars
+        fail_msg: >-
+          Could not find a MISP host in the inventory group 'threat_intel'.
+          Ensure ansible/inventories/production/hosts.yml contains misp-01 under threat_intel.
+
+    - name: Set fact MISP base URL
+      ansible.builtin.set_fact:
+        misp_url: "{{ hostvars[misp_host].misp_base_url | default('') }}"
+
+    - name: Fail if misp_base_url is missing for MISP host
+      ansible.builtin.assert:
+        that:
+          - misp_url | length > 0
+        fail_msg: >-
+          Variable misp_base_url is missing for {{ misp_host }}.
+          Define it in ansible/inventories/production/group_vars/threat_intel.yml.
+
+    - name: Read MISP API key (.ht_key) from MISP host
+      ansible.builtin.slurp:
+        src: "{{ hostvars[misp_host].misp_rootdir | default('/var/www/MISP') }}/.ht_key"
+      delegate_to: "{{ misp_host }}"
+      register: misp_key_slurp
+      no_log: true
+      run_once: true
+
+    - name: Set fact MISP API key
+      ansible.builtin.set_fact:
+        misp_api_key: "{{ (misp_key_slurp.content | b64decode | trim) }}"
+      no_log: true
+
+    - name: Ensure Wazuh integration directory exists
+      ansible.builtin.file:
+        path: "{{ wazuh_integration_dir }}"
+        state: directory
+        owner: root
+        group: wazuh
+        mode: '0750'
+
+    - name: Install Wazuh MISP enrichment script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/wazuh/custom-misp-enrich.py"
+        dest: "{{ wazuh_misp_enrich_script_path }}"
+        owner: root
+        group: wazuh
+        mode: '0750'
+
+    - name: Write enrichment config (URL + API key)
+      ansible.builtin.copy:
+        dest: "{{ wazuh_misp_enrich_config_path }}"
+        owner: root
+        group: wazuh
+        mode: '0640'
+        content: |
+          {
+            "misp_url": "{{ misp_url }}",
+            "api_key": "{{ misp_api_key }}",
+            "verify_tls": false,
+            "timeout_seconds": 5,
+            "max_iocs": 5,
+            "limit": 1
+          }
+      no_log: true
+
+    - name: Check ossec.conf exists
+      ansible.builtin.stat:
+        path: "{{ wazuh_ossec_conf_path }}"
+      register: wazuh_ossec_conf
+
+    - name: Fail if ossec.conf not found
+      ansible.builtin.fail:
+        msg: >-
+          Expected Wazuh config at {{ wazuh_ossec_conf_path }}, but it does not exist.
+          If Wazuh is installed in a non-default path, override wazuh_ossec_conf_path.
+      when: not wazuh_ossec_conf.stat.exists
+
+    - name: Add MISP enrichment integration block to ossec.conf
+      ansible.builtin.blockinfile:
+        path: "{{ wazuh_ossec_conf_path }}"
+        marker: "<!-- {mark} SOCaaC MISP IOC ENRICHMENT -->"
+        insertbefore: '^\s*</ossec_config>\s*$'
+        block: |
+          <integration>
+            <name>{{ wazuh_misp_enrich_script }}</name>
+            <hook_url></hook_url>
+            <level>{{ wazuh_misp_enrich_level }}</level>
+            <alert_format>json</alert_format>
+          </integration>
+      notify: Restart Wazuh manager
+
+    - name: Validate MISP API reachable from Wazuh (restSearch)
+      ansible.builtin.uri:
+        url: "{{ misp_url }}/attributes/restSearch"
+        method: POST
+        validate_certs: false
+        body_format: json
+        headers:
+          Authorization: "{{ misp_api_key }}"
+          Accept: application/json
+          Content-Type: application/json
+        body:
+          returnFormat: json
+          limit: 1
+      register: misp_api_smoketest
+      no_log: true
+
+    - name: Get one sample IOC from MISP DB (for end-to-end enrichment test)
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT value1 FROM attributes WHERE type IN ('ip-src','ip-dst') AND value1 REGEXP '^[0-9]{1,3}(\\.[0-9]{1,3}){3}$' ORDER BY id DESC LIMIT 1;"
+        misp
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ misp_host }}"
+      become: true
+      register: misp_sample_ioc
+      changed_when: false
+      no_log: true
+      run_once: true
+
+    - name: Fallback | Sample IOC (md5)
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT value1 FROM attributes WHERE type='md5' AND value1 REGEXP '^[a-fA-F0-9]{32}$' ORDER BY id DESC LIMIT 1;"
+        misp
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ misp_host }}"
+      become: true
+      register: misp_sample_ioc_md5
+      changed_when: false
+      no_log: true
+      run_once: true
+      when: (misp_sample_ioc.stdout | default('') | trim | length) == 0
+
+    - name: Fallback | Sample IOC (sha256)
+      ansible.builtin.shell: >-
+        mysql --batch --skip-column-names
+        -e "SELECT value1 FROM attributes WHERE type='sha256' AND value1 REGEXP '^[a-fA-F0-9]{64}$' ORDER BY id DESC LIMIT 1;"
+        misp
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ misp_host }}"
+      become: true
+      register: misp_sample_ioc_sha256
+      changed_when: false
+      no_log: true
+      run_once: true
+      when:
+        - (misp_sample_ioc.stdout | default('') | trim | length) == 0
+        - (misp_sample_ioc_md5.stdout | default('') | trim | length) == 0
+
+    - name: Set fact sample IOC value
+      ansible.builtin.set_fact:
+        wazuh_misp_sample_ioc: >-
+          {{
+            (misp_sample_ioc.stdout | default('') | trim)
+            if ((misp_sample_ioc.stdout | default('') | trim | length) > 0)
+            else (
+              (misp_sample_ioc_md5.stdout | default('') | trim)
+              if ((misp_sample_ioc_md5.stdout | default('') | trim | length) > 0)
+              else (misp_sample_ioc_sha256.stdout | default('') | trim)
+            )
+          }}
+      no_log: true
+
+    - name: Fail if no sample IOC could be selected
+      ansible.builtin.assert:
+        that:
+          - (wazuh_misp_sample_ioc | default('') | trim | length) > 0
+        fail_msg: >-
+          Could not select a safe sample IOC (ip/md5/sha256) from the MISP database.
+          Feed ingestion may be empty or contains only non-standard attribute formats.
+          Try re-fetching feeds, or adjust the SQL selector.
+
+    - name: Build enrichment test alert JSON
+      ansible.builtin.set_fact:
+        wazuh_misp_enrich_test_alert:
+          rule:
+            level: 12
+            description: "IOC enrichment test"
+          data:
+            srcip: "{{ wazuh_misp_sample_ioc }}"
+          full_log: "IOC={{ wazuh_misp_sample_ioc }}"
+      no_log: true
+
+    - name: Run enrichment script locally on Wazuh with sample IOC
+      ansible.builtin.command:
+        cmd: "python3 {{ wazuh_misp_enrich_script_path }}"
+        stdin: "{{ wazuh_misp_enrich_test_alert | to_json }}"
+      register: wazuh_misp_enrich_run
+      changed_when: false
+      no_log: true
+
+    - name: Parse enrichment output
+      ansible.builtin.set_fact:
+        wazuh_misp_enrich_json: "{{ (wazuh_misp_enrich_run.stdout | default('{}')) | from_json }}"
+      no_log: true
+
+    - name: Assert enrichment found at least one match
+      ansible.builtin.assert:
+        that:
+          - (wazuh_misp_enrich_json.misp.matches | default([]) | length) > 0
+        fail_msg: >-
+          Enrichment script ran but did not find a match. This can happen if the sample value is not searchable
+          by MISP restSearch or if connectivity/auth is failing. Re-check MISP URL and API key reachability.
+        success_msg: "Wazuh→MISP enrichment validated: at least one IOC match returned."
+
+  handlers:
+    - name: Restart Wazuh manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted

@@ -1,0 +1,7 @@
+---
+- name: Deploy Cortex Analysis Platform
+  hosts: analyzers
+  become: yes
+
+  roles:
+    - cortex

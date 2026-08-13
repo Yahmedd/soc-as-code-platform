@@ -1,0 +1,84 @@
+# Custom detection rules for soc-suricata-01
+# Aligned with ISO 27001 security controls
+# Generated from Ansible template: custom.rules.j2
+
+# =============================================================================
+# SECTION 1 - BRUTE FORCE (ISO 27001 A.9.4.2)
+# =============================================================================
+
+# SID 1000001: SSH Brute Force Attempt
+alert tcp any any -> $HOME_NET 22 (msg:"ISO27001-A.9.4.2: SSH Brute Force Attempt"; flow:to_server; flags:S; threshold:type both, track by_src, count 10, seconds 60; classtype:attempted-admin; priority:3; sid:1000001; rev:2;)
+
+# =============================================================================
+# SECTION 2 - RECONNAISSANCE (ISO 27001 A.13.1.1)
+# =============================================================================
+
+# SID 1000002: Port Scan Detection (LOWERED TO 3 SYN packets)
+alert tcp any any -> $HOME_NET any (msg:"ISO27001-A.13.1.1: Port Scan Detected"; flags:S; threshold:type both, track by_src, count 3, seconds 10; classtype:attempted-recon; priority:2; sid:1000002; rev:2;)
+
+# SID 1000003: ICMP Sweep Detection
+alert icmp any any -> $HOME_NET any (msg:"ISO27001-A.13.1.1: ICMP Sweep Detected"; itype:8; threshold:type both, track by_src, count 10, seconds 5; classtype:attempted-recon; priority:2; sid:1000003; rev:1;)
+
+# =============================================================================
+# SECTION 3 - WEB ATTACKS (ISO 27001 A.12.6.1)
+# =============================================================================
+
+# SID 1000004: SQL Injection Attempt
+alert tcp any any -> $HOME_NET [80,443] (msg:"ISO27001-A.12.6.1: SQL Injection Attempt"; flow:to_server,established; content:"union"; nocase; content:"select"; nocase; classtype:web-application-attack; priority:2; sid:1000004; rev:1;)
+
+# SID 1000005: Path Traversal Attempt
+alert tcp any any -> $HOME_NET [80,443] (msg:"ISO27001-A.12.6.1: Path Traversal Attempt"; flow:to_server,established; content:"../"; classtype:web-application-attack; priority:2; sid:1000005; rev:1;)
+
+# =============================================================================
+# SECTION 4 - C2 & MALWARE (ISO 27001 A.12.2.1)
+# =============================================================================
+
+# SID 1000006: Suspicious C2 Communication
+alert tcp $HOME_NET any -> $EXTERNAL_NET [4444,5555,6666,8080,1234,31337] (msg:"ISO27001-A.12.2.1: Suspicious C2 Communication"; flow:to_server,established; classtype:trojan-activity; priority:2; sid:1000006; rev:1;)
+
+# SID 1000007: Beaconing Behavior Detected
+alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ISO27001-A.12.2.1: Beaconing Behavior Detected"; flow:to_server,established; threshold:type both, track by_both, count 10, seconds 300; classtype:trojan-activity; priority:2; sid:1000007; rev:1;)
+
+# =============================================================================
+# SECTION 5 - DATA EXFILTRATION (ISO 27001 A.13.1.3)
+# =============================================================================
+
+# SID 1000008: Large Data Transfer Out (packet-based detection - very lenient)
+alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ISO27001-A.13.1.3: Large Data Transfer Out"; flow:to_server,established; threshold:type threshold, track by_src, count 5, seconds 10; classtype:policy-violation; priority:2; sid:1000008; rev:2;)
+
+# SID 1000009: DNS Tunneling Suspected (rapid DNS queries)
+alert udp $HOME_NET any -> any 53 (msg:"ISO27001-A.13.1.3: DNS Tunneling Suspected"; threshold:type both, track by_src, count 20, seconds 10; classtype:policy-violation; priority:2; sid:1000009; rev:1;)
+
+# =============================================================================
+# SECTION 6 - SOC INFRASTRUCTURE PROTECTION (ISO 27001 A.9.1.2)
+# =============================================================================
+
+# SID 1000010: OpenSearch Access Attempt (9200)
+alert tcp any any -> 192.0.2.52 9200 (msg:"SOC: Unauthorized OpenSearch Access Attempt"; flow:to_server; classtype:attempted-admin; priority:3; sid:1000010; rev:1;)
+
+# SID 1000011: Wazuh Dashboard Access Attempt (5601)
+alert tcp any any -> 192.0.2.52 5601 (msg:"SOC: Unauthorized Wazuh Dashboard Access Attempt"; flow:to_server; classtype:attempted-admin; priority:3; sid:1000011; rev:1;)
+
+# SID 1000012: TheHive Access Attempt (9000)
+alert tcp any any -> 192.0.2.54 9000 (msg:"SOC: Unauthorized TheHive Access Attempt"; flow:to_server; classtype:attempted-admin; priority:3; sid:1000012; rev:1;)
+
+# SID 1000013: MISP Access Attempt (80/443)
+alert tcp any any -> 192.0.2.55 [80,443] (msg:"SOC: Unauthorized MISP Access Attempt"; flow:to_server; classtype:attempted-admin; priority:3; sid:1000013; rev:1;)
+
+# SID 1000014: Tor DNS Lookups
+alert udp $HOME_NET any -> any 53 (msg:"ISO27001-A.8.1.3: Tor .onion DNS Lookup Detected"; content:".onion"; nocase; classtype:policy-violation; priority:3; sid:1000014; rev:1;)
+
+# SID 1000015: Grafana Access Attempt (3000)
+alert tcp any any -> 192.0.2.52 3000 (msg:"SOC: Unauthorized Grafana Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000015; rev:1;)
+
+# SID 1000016: Wazuh API Access Attempt (55000)
+alert tcp any any -> 192.0.2.52 55000 (msg:"SOC: Unauthorized Wazuh API Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000016; rev:1;)
+
+# SID 1000017: Cortex Access Attempt (9001)
+alert tcp any any -> 192.0.2.53 9001 (msg:"SOC: Unauthorized Cortex Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000017; rev:1;)
+
+# SID 1000018: Velociraptor Frontend Access (8000)
+alert tcp any any -> 192.0.2.51 8000 (msg:"SOC: Unauthorized Velociraptor Frontend Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000018; rev:1;)
+
+# SID 1000019: Velociraptor GUI Access (8889)
+alert tcp any any -> 192.0.2.51 8889 (msg:"SOC: Unauthorized Velociraptor GUI Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000019; rev:1;)

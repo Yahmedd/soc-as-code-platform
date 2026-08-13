@@ -1,0 +1,24 @@
+# Cortex Configuration
+cortex_version: "3.1"
+cortex_secret: "<CORTEX_SECRET>"  # TODO: Generate secure secret
+
+# Cortex admin login used by the analyzer configuration playbook
+cortex_admin_user: "admin@portfolio.local"
+cortex_admin_password: "<CORTEX_ADMIN_PASSWORD>"
+
+# Analyzer API keys consumed by configure-cortex-analyzers.yml
+cortex_api_key: "<CORTEX_API_KEY>"
+virustotal_api_key: "<VIRUSTOTAL_API_KEY>"
+abuseipdb_api_key: "<ABUSEIPDB_API_KEY>"
+misp_api_key: "<MISP_API_KEY>"
+
+# MISP endpoint used by the Cortex MISP analyzer
+misp_url: "https://192.0.2.54"
+misp_cert_check: false
+
+# Elasticsearch Configuration (Cortex's database)
+elasticsearch_version: "7.x"
+elasticsearch_cluster_name: "cortex-cluster"
+
+# Integration
+thehive_url: "http://192.0.2.53:9000"  # TheHive server (same VM as Cortex)

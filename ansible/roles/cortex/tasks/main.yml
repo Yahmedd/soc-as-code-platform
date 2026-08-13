@@ -1,0 +1,362 @@
+---
+# Cortex Deployment (Same VM as TheHive)
+# Based on: https://docs.strangebee.com/cortex/installation-and-configuration/step-by-step-guide/
+# NOTE: Java and Elasticsearch 8.x are already deployed by the TheHive role.
+
+# ── Step 1: Docker (for analyzer/responder containers - recommended) ─────────
+
+- name: Add Docker GPG key (dearmored)
+  shell: |
+    set -euo pipefail
+    . /etc/os-release
+    curl -fsSL https://download.docker.com/linux/${ID}/gpg | \
+    gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/docker-archive-keyring.gpg
+  become: true
+
+- name: Add Docker repository
+  shell: |
+    set -euo pipefail
+    . /etc/os-release
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] \
+    https://download.docker.com/linux/${ID} ${VERSION_CODENAME:-$UBUNTU_CODENAME} stable" \
+    | tee /etc/apt/sources.list.d/docker.list
+  args:
+    executable: /bin/bash
+    creates: /etc/apt/sources.list.d/docker.list
+  become: true
+
+- name: Install Docker CE
+  apt:
+    name: docker-ce
+    state: present
+    update_cache: true
+  become: true
+
+- name: Start and enable Docker
+  systemd:
+    name: docker
+    state: started
+    enabled: true
+  become: true
+
+# ── Step 2: Install Cortex (direct .deb — APT repo is deprecated) ────────────
+
+- name: Preflight - check DNS resolution for Cortex download host
+  command: getent ahostsv4 cortex.download.strangebee.com
+  register: cortex_download_dns
+  changed_when: false
+  failed_when: false
+
+- name: Fail early if Cortex download host is not resolvable
+  fail:
+    msg: >-
+      DNS resolution failed on {{ inventory_hostname }} for cortex.download.strangebee.com.
+      Current resolver: {{ (ansible_facts.resolv_conf.nameservers | default([])) | join(', ') }}
+  when: cortex_download_dns.rc != 0
+
+- name: Download Cortex DEB package
+  get_url:
+    url: "{{ cortex_deb_url }}"
+    dest: "/tmp/{{ cortex_deb_filename }}"
+    mode: '0644'
+  become: true
+
+- name: Download Cortex DEB SHA256 file
+  get_url:
+    url: "{{ cortex_deb_sha256_url }}"
+    dest: "/tmp/{{ cortex_deb_filename }}.sha256"
+    mode: '0644'
+  become: true
+
+- name: Verify Cortex DEB SHA256
+  shell: |
+    set -euo pipefail
+    expected="$(cut -d' ' -f1 /tmp/{{ cortex_deb_filename }}.sha256 | tr -d '\n')"
+    actual="$(sha256sum /tmp/{{ cortex_deb_filename }} | awk '{print $1}')"
+    test "$expected" = "$actual"
+  args:
+    executable: /bin/bash
+  changed_when: false
+  become: true
+
+- name: Install Cortex from local DEB
+  apt:
+    deb: "/tmp/{{ cortex_deb_filename }}"
+    state: present
+    update_cache: true
+  become: true
+
+# ── Step 3: Post-install configuration ───────────────────────────────────────
+
+- name: Add cortex user to docker group (required for Docker-mode analyzers)
+  user:
+    name: cortex
+    groups: docker
+    append: true
+  become: true
+
+- name: Ensure Cortex jobs directory exists
+  file:
+    path: /var/lib/cortex/jobs
+    state: directory
+    owner: cortex
+    group: cortex
+    mode: '0750'
+  become: true
+- name: Ensure python3 is installed for secret generation
+  apt:
+    name: python3
+    state: present
+    update_cache: true
+  become: true
+
+- name: Check if Cortex secret.conf exists
+  stat:
+    path: /etc/cortex/secret.conf
+  register: cortex_secret_conf
+  become: true
+
+- name: Read existing Cortex secret.conf when present
+  slurp:
+    src: /etc/cortex/secret.conf
+  register: cortex_secret_conf_raw
+  when:
+    - cortex_secret_conf.stat.exists
+    - (cortex_secret | default('') | length) == 0
+  become: true
+
+- name: Set cortex_secret from existing secret.conf when present
+  set_fact:
+    cortex_secret: >-
+      {{
+        ((cortex_secret_conf_raw.content | b64decode).split('=', 1)[1] | trim)
+        | regex_replace('^"|"$', '')
+      }}
+  when:
+    - cortex_secret_conf_raw is defined
+    - cortex_secret_conf_raw.content is defined
+    - (cortex_secret | default('') | length) == 0
+
+- name: Generate a strong Cortex application secret (only when secret.conf is missing)
+  shell: |
+    set -euo pipefail
+    python3 - <<'PY'
+    import secrets, string
+    alphabet = string.ascii_letters + string.digits
+    print(''.join(secrets.choice(alphabet) for _ in range(64)))
+    PY
+  args:
+    executable: /bin/bash
+  register: cortex_generated_secret
+  changed_when: false
+  when:
+    - not cortex_secret_conf.stat.exists
+    - (cortex_secret | default('') | length) == 0
+  become: true
+
+- name: Set generated cortex_secret when created
+  set_fact:
+    cortex_secret: "{{ cortex_generated_secret.stdout }}"
+  when:
+    - cortex_generated_secret is defined
+    - cortex_generated_secret.stdout | default('') | length > 0
+
+- name: Create /etc/cortex/secret.conf when missing
+  copy:
+    dest: /etc/cortex/secret.conf
+    owner: cortex
+    group: cortex
+    mode: '0400'
+    content: |
+      play.http.secret.key="{{ (cortex_secret | default('')) if (cortex_secret | default('') | length) > 0 else cortex_generated_secret.stdout }}"
+  when: not cortex_secret_conf.stat.exists
+  become: true
+
+- name: Ensure /etc/cortex/secret.conf permissions are restrictive
+  file:
+    path: /etc/cortex/secret.conf
+    owner: cortex
+    group: cortex
+    mode: '0400'
+  become: true
+
+- name: Deploy Cortex application.conf
+  template:
+    src: application.conf.j2
+    dest: /etc/cortex/application.conf
+    owner: cortex
+    group: cortex
+    mode: '0600'
+  become: true
+  notify:
+    - restart cortex
+    - wait for cortex restart
+
+# ── Step 4: Service ───────────────────────────────────────────────────────────
+
+- name: Create systemd drop-in directory for Cortex
+  file:
+    path: /etc/systemd/system/cortex.service.d
+    state: directory
+  become: true
+
+- name: Configure Cortex service limits
+  copy:
+    dest: /etc/systemd/system/cortex.service.d/limits.conf
+    content: |
+      [Service]
+      LimitNOFILE=65536
+  become: true
+  notify:
+    - reload systemd
+    - restart cortex
+
+- name: Start and enable Cortex service
+  systemd:
+    name: cortex
+    state: started
+    enabled: true
+  become: true
+
+- name: Wait for Cortex to be ready on port 9001
+  wait_for:
+    port: 9001
+    host: "{{ ansible_host }}"
+    delay: 20
+    timeout: 300
+  become: true
+
+- name: Verify Cortex HTTP responds
+  uri:
+    url: "http://{{ ansible_host }}:9001"
+    return_content: false
+    status_code:
+      - 200
+      - 302
+      - 401
+  register: cortex_http_check
+  changed_when: false
+  become: true
+
+- name: Check if UFW is active
+  command: ufw status
+  register: cortex_ufw_status
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Allow Cortex UI port (9001/tcp) in UFW when active
+  command: ufw allow 9001/tcp
+  register: cortex_ufw_allow_9001
+  changed_when: >-
+    'Rules updated' in (cortex_ufw_allow_9001.stdout | default('')) or
+    'Rule added' in (cortex_ufw_allow_9001.stdout | default(''))
+  when:
+    - cortex_ufw_status.rc == 0
+    - "'Status: active' in (cortex_ufw_status.stdout | default(''))"
+  become: true
+
+# ── Step 5: Deploy Cortex Analyzers (optional local analyzers) ─────────────────
+
+- name: Ensure analyzers base directory exists
+  file:
+    path: /opt/Cortex-Analyzers
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+
+- name: Mark Cortex-Analyzers as a safe Git directory
+  command: git config --global --add safe.directory /opt/Cortex-Analyzers
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Clone Cortex-Analyzers repository
+  git:
+    repo: 'https://github.com/TheHive-Project/Cortex-Analyzers.git'
+    dest: /opt/Cortex-Analyzers
+    update: yes
+  become: true
+
+- name: Ensure analyzers ownership is cortex
+  file:
+    path: /opt/Cortex-Analyzers
+    state: directory
+    recurse: yes
+    owner: cortex
+    group: cortex
+  become: true
+
+- name: Install python3-pip (required for analyzer dependencies)
+  apt:
+    name: python3-pip
+    state: present
+    update_cache: true
+  become: true
+
+- name: Install analyzer Python requirements when present
+  pip:
+    requirements: /opt/Cortex-Analyzers/requirements.txt
+    executable: pip3
+  become: true
+  when: "ansible_date_time is defined and (lookup('file', '/opt/Cortex-Analyzers/requirements.txt', errors='ignore') is not none)"
+
+- name: Install cortexutils python package
+  pip:
+    name: cortexutils
+    executable: pip3
+    state: present
+  become: true
+
+- name: Restart cortex to pick up analyzers
+  systemd:
+    name: cortex
+    state: restarted
+  become: true
+
+- name: Wait for Cortex API after restart
+  wait_for:
+    host: "{{ ansible_host }}"
+    port: 9001
+    delay: 10
+    timeout: 180
+  become: true
+
+- name: Install Python requests package for helper
+  pip:
+    name: requests
+    executable: pip3
+    state: present
+  become: true
+
+- name: Deploy enable_analyzers helper script
+  copy:
+    src: enable_analyzers.py
+    dest: /usr/local/bin/enable_analyzers.py
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+
+- name: Run enable_analyzers helper (dry-run)
+  command: >-
+    /usr/bin/env python3 /usr/local/bin/enable_analyzers.py
+    --cortex-url http://{{ ansible_host }}:9001
+  environment:
+    CORTEX_API_KEY: "{{ cortex_api_key | default('') }}"
+    VIRUSTOTAL_API_KEY: "{{ virustotal_api_key | default('') }}"
+    ABUSEIPDB_API_KEY: "{{ abuseipdb_api_key | default('') }}"
+    MISP_URL: "{{ misp_url | default('') }}"
+    MISP_API_KEY: "{{ misp_api_key | default('') }}"
+  register: enable_analyzers_result
+  changed_when: false
+  become: true
+
+- name: Show enable_analyzers output
+  debug:
+    var: enable_analyzers_result.stdout_lines

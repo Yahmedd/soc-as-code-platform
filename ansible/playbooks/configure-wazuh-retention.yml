@@ -1,0 +1,183 @@
+---
+# Configure 30-day retention for Wazuh indices in the Wazuh Indexer (OpenSearch).
+# Safe-by-default: does NOT require editing the official wazuh-ansible repository.
+#
+# Usage:
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/configure-wazuh-retention.yml \
+#     -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>
+#
+# Notes:
+# - By default, this targets the inventory group `wazuh_all_in_one`.
+# - Uses HTTPS and skips cert validation (common for self-signed lab setups).
+
+- name: Configure Wazuh Indexer retention (30 days)
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: false
+
+  vars:
+    wazuh_indexer_url: "https://localhost:9200"
+    wazuh_indexer_validate_certs: false
+
+    # Set to false temporarily when troubleshooting to see HTTP responses.
+    wazuh_retention_no_log: true
+
+    wazuh_ism_policy_id: "wazuh-retention-30d"
+    wazuh_ism_min_index_age: "30d"
+    wazuh_ism_index_patterns:
+      - "wazuh-alerts-*"
+      - "wazuh-archives-*"
+
+    # Apply policy to existing indices immediately.
+    wazuh_ism_apply_to_existing: true
+
+  tasks:
+    - name: Ensure credentials are provided
+      ansible.builtin.assert:
+        that:
+          - wazuh_indexer_user is defined
+          - wazuh_indexer_password is defined
+          - (wazuh_indexer_user | string | length) > 0
+          - (wazuh_indexer_password | string | length) > 0
+        fail_msg: >-
+          Provide Indexer credentials via extra vars, e.g.
+          -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>
+
+    - name: Get existing ISM policy metadata (seq_no/primary_term)
+      no_log: "{{ wazuh_retention_no_log }}"
+      ansible.builtin.uri:
+        url: "{{ wazuh_indexer_url }}/_plugins/_ism/policies/{{ wazuh_ism_policy_id }}"
+        method: GET
+        user: "{{ wazuh_indexer_user }}"
+        password: "{{ wazuh_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_indexer_validate_certs }}"
+        status_code: [200, 404]
+      register: wazuh_ism_policy_get
+
+    - name: Build ISM policy update query (if policy exists)
+      ansible.builtin.set_fact:
+        wazuh_ism_policy_update_query: >-
+          {{
+            (
+              '?if_seq_no=' ~ (wazuh_ism_policy_get.json._seq_no | string)
+              ~ '&if_primary_term=' ~ (wazuh_ism_policy_get.json._primary_term | string)
+            )
+            if (wazuh_ism_policy_get.status | int) == 200
+            else ''
+          }}
+
+    - name: Create or update ISM policy (30 days)
+      no_log: "{{ wazuh_retention_no_log }}"
+      ansible.builtin.uri:
+        url: "{{ wazuh_indexer_url }}/_plugins/_ism/policies/{{ wazuh_ism_policy_id }}{{ wazuh_ism_policy_update_query }}"
+        method: PUT
+        user: "{{ wazuh_indexer_user }}"
+        password: "{{ wazuh_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_indexer_validate_certs }}"
+        headers:
+          Content-Type: application/json
+        body_format: json
+        body:
+          policy:
+            description: "Delete Wazuh indices after {{ wazuh_ism_min_index_age }}"
+            default_state: "hot"
+            ism_template:
+              - index_patterns: "{{ wazuh_ism_index_patterns }}"
+                priority: 100
+            states:
+              - name: hot
+                actions: []
+                transitions:
+                  - state_name: delete
+                    conditions:
+                      min_index_age: "{{ wazuh_ism_min_index_age }}"
+              - name: delete
+                actions:
+                  - delete: {}
+        status_code: [200, 201]
+      register: wazuh_ism_policy_put
+
+    - name: Show ISM policy API response (troubleshooting)
+      ansible.builtin.debug:
+        msg:
+          - "ISM policy PUT status: {{ wazuh_ism_policy_put.status | default('n/a') }}"
+          - "ISM policy existed before run: {{ (wazuh_ism_policy_get.status | int) == 200 }}"
+          - "Response: {{ wazuh_ism_policy_put.json | default(wazuh_ism_policy_put.content | default('')) }}"
+      when: not (wazuh_retention_no_log | bool)
+
+    - name: Get current Wazuh indices (alerts + archives)
+      no_log: "{{ wazuh_retention_no_log }}"
+      ansible.builtin.uri:
+        url: "{{ wazuh_indexer_url }}/_cat/indices/wazuh-*,wazuh-*?format=json&h=index"
+        method: GET
+        user: "{{ wazuh_indexer_user }}"
+        password: "{{ wazuh_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_indexer_validate_certs }}"
+        status_code: [200]
+      register: wazuh_cat_indices
+
+    - name: Build index list (filtered)
+      ansible.builtin.set_fact:
+        wazuh_indices: >-
+          {{
+            (wazuh_cat_indices.json | default([]))
+            | map(attribute='index')
+            | select('match', '^(wazuh-alerts-|wazuh-archives-)')
+            | list
+          }}
+
+    - name: Attach ISM policy to existing indices (preferred setting)
+      no_log: "{{ wazuh_retention_no_log }}"
+      ansible.builtin.uri:
+        url: "{{ wazuh_indexer_url }}/{{ item }}/_settings"
+        method: PUT
+        user: "{{ wazuh_indexer_user }}"
+        password: "{{ wazuh_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_indexer_validate_certs }}"
+        headers:
+          Content-Type: application/json
+        body_format: json
+        body:
+          index:
+            plugins:
+              index_state_management:
+                policy_id: "{{ wazuh_ism_policy_id }}"
+        status_code: [200]
+      loop: "{{ wazuh_indices }}"
+      when: wazuh_ism_apply_to_existing | bool
+      register: attach_results
+      failed_when: false
+
+    - name: Fallback attach via index.ism_template_name (compat)
+      no_log: "{{ wazuh_retention_no_log }}"
+      ansible.builtin.uri:
+        url: "{{ wazuh_indexer_url }}/{{ item.item }}/_settings"
+        method: PUT
+        user: "{{ wazuh_indexer_user }}"
+        password: "{{ wazuh_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_indexer_validate_certs }}"
+        headers:
+          Content-Type: application/json
+        body_format: json
+        body:
+          index.ism_template_name: "{{ wazuh_ism_policy_id }}"
+        status_code: [200]
+      loop: "{{ attach_results.results | default([]) | selectattr('status', 'defined') | selectattr('status', 'ne', 200) | list }}"
+      when:
+        - wazuh_ism_apply_to_existing | bool
+        - attach_results is defined
+
+    - name: Show summary
+      ansible.builtin.debug:
+        msg:
+          - "ISM policy ensured: {{ wazuh_ism_policy_id }} (delete after {{ wazuh_ism_min_index_age }})"
+          - "Index patterns: {{ wazuh_ism_index_patterns | join(', ') }}"
+          - "Existing indices processed: {{ wazuh_indices | length }}"
+
+
+# ansible-playbook -i inventories/production/hosts.yml playbooks/configure-wazuh-retention.yml \ -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>

@@ -1,0 +1,99 @@
+---
+# TASK 1: Deploy Velociraptor Server
+# Full server deployment with GUI, frontend, and datastore
+- name: "TASK 1: Deploy Velociraptor EDR Server"
+  hosts: edr_servers
+  gather_facts: true
+  become: yes
+
+  vars:
+    velociraptor_service_port: "{{ velociraptor_frontend_port | default(8000) }}"
+    velociraptor_gui_listen: "{{ velociraptor_gui_port | default(8889) }}"
+
+  pre_tasks:
+    - name: "Task 1: Pre-flight check"
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 1: DEPLOY VELOCIRAPTOR SERVER       ║
+          ║  Version: {{ velociraptor_version }}
+          ║  Server: {{ ansible_host }}
+          ║  GUI Port: {{ velociraptor_gui_listen }}
+          ║  Frontend Port: {{ velociraptor_service_port }}
+          ╚════════════════════════════════════════════╝
+
+  roles:
+    - velociraptor
+
+  post_tasks:
+    - name: "Task 1: Verify GUI reachable locally on server"
+      wait_for:
+        host: "127.0.0.1"
+        port: "{{ velociraptor_gui_listen }}"
+        delay: 2
+        timeout: 60
+      register: velociraptor_ready
+
+    - name: "Task 1: Verify GUI HTTP response locally"
+      uri:
+        url: "https://127.0.0.1:{{ velociraptor_gui_listen }}/"
+        method: GET
+        validate_certs: false
+        follow_redirects: none
+        status_code: [200, 302]
+      register: gui_http_test
+      retries: 3
+      delay: 2
+
+    - name: "Task 1: Verify Frontend reachable from controller"
+      wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ velociraptor_service_port }}"
+        delay: 2
+        timeout: 60
+      register: frontend_ready
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_become: false
+
+    - name: "Task 1: Verify Frontend HTTP response"
+      uri:
+        url: "https://{{ ansible_host }}:{{ velociraptor_service_port }}/"
+        method: GET
+        validate_certs: false
+        status_code: [200, 404, 401, 403]
+      register: frontend_http_test
+      retries: 3
+      delay: 2
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_connection: local
+        ansible_become: false
+
+    - name: "Task 1: Save deployment status"
+      copy:
+        content: |
+          VELOCIRAPTOR SERVER DEPLOYMENT - TASK 1
+          ========================================
+          Status: ✅ DEPLOYED
+          Hostname: {{ ansible_host }}
+          Version: {{ velociraptor_version }}
+          GUI (local-only): https://127.0.0.1:{{ velociraptor_gui_listen }}
+          GUI access (from workstation): ssh -i ~/.ssh/socaac_ed25519 -L {{ velociraptor_gui_listen }}:127.0.0.1:{{ velociraptor_gui_listen }} {{ ansible_user }}@{{ ansible_host }}
+          Frontend Port: {{ velociraptor_service_port }}
+          Admin User: {{ velociraptor_admin_user }}
+          
+          Verification:
+          - GUI Port Ready: {{ velociraptor_ready.state | default('ready') }}
+          - GUI HTTP Status: {{ gui_http_test.status | default('n/a') }}
+          - Frontend HTTP Status: {{ frontend_http_test.status | default('n/a') }}
+          
+          Next: Deploy forensic agents (Task 2)
+        dest: /tmp/task1_deployment_status.txt
+
+    - name: "Task 1: Display completion"
+      debug:
+        msg: "✅ TASK 1 COMPLETE: Velociraptor Server deployed and running"

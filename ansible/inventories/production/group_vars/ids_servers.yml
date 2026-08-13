@@ -1,0 +1,21 @@
+# Suricata Configuration
+
+# Network interface used for packet capture. Use the tap/SPAN interface (ens19).
+suricata_interface: ens19
+
+# HOME_NET should reflect the protected hosts/subnets being monitored.
+# Your VM lives in 172.16.x.x, so set HOME_NET to that subnet only to avoid
+# classifying infra or other lab hosts as external/interesting sources.
+suricata_home_net: "[10.10.0.0/16]"
+
+# Lower exfil thresholds can be used for one-off validation, but leave
+# them reasonable to avoid noisy false positives. Set back to production
+# values after validation.
+suricata_exfil_threshold_count: 3
+suricata_exfil_threshold_seconds: 60
+
+# Disable validation mode now to reduce artificially noisy alerts.
+suricata_validation_mode: false
+
+# Wazuh Integration
+wazuh_manager_ip: 192.0.2.52

@@ -1,0 +1,29 @@
+# Grafana Configuration
+grafana_version: "10.3"
+grafana_port: 3000
+grafana_protocol: "http"
+
+# Admin account
+grafana_admin_user: "admin"
+
+# NOTE: Do not commit passwords to git.
+# Provide Grafana admin password via one of:
+# - repo-root/.secrets/grafana.yml (gitignored)
+# - ansible-playbook ... -e grafana_admin_password='...'
+
+# Security
+grafana_allow_embedding: false
+# NOTE: Set to true only when serving Grafana over HTTPS (reverse proxy or TLS).
+grafana_cookie_secure: false
+
+# Data sources (will be configured in Step 2)
+wazuh_api_url: "https://wazuh-manager.portfolio.local:55000"  # TODO: Update when Wazuh deployed
+
+# Wazuh indexer (OpenSearch) datasource for Grafana
+# Password must NOT be committed: set `wazuh_indexer_password` via .secrets/grafana.yml or -e.
+grafana_provision_wazuh_datasource: true
+wazuh_indexer_url: "https://127.0.0.1:9200"
+wazuh_indexer_username: "admin"
+wazuh_indexer_index_pattern: "wazuh-alerts-*"
+wazuh_indexer_time_field: "@timestamp"
+wazuh_indexer_tls_skip_verify: true

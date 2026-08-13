@@ -1,0 +1,36 @@
+---
+# Defaults for TheHive standalone role
+
+# TheHive service URL (used in /etc/thehive/application.conf)
+thehive_base_url: "http://localhost:9000"
+thehive_http_context: "/"
+
+# Cassandra configuration
+thehive_db_name: thehive
+cassandra_cluster_name: "TheHive-Cluster"
+cassandra_listen_address: "127.0.0.1"
+
+# Elasticsearch configuration (index backend)
+elasticsearch_cluster_name: "hive"
+elasticsearch_listen_address: "127.0.0.1"
+thehive_index_name: "thehive"
+elasticsearch_jvm_heap: "512m"
+
+# TheHive file storage
+thehive_files_location: "/opt/thp/thehive/files"
+
+# TheHive package direct-download settings (StrangeBee package repository)
+# Example URLs:
+#   https://thehive.download.strangebee.com/5.7/deb/thehive_5.7.1-1_all.deb
+#   https://thehive.download.strangebee.com/5.7/sha256/thehive_5.7.1-1_all.deb.sha256
+# Override these in group_vars to pin a specific version.
+thehive_deb_major_minor: "5.7"
+thehive_deb_version: "5.7.1-1"
+thehive_deb_filename: "thehive_{{ thehive_deb_version }}_all.deb"
+thehive_deb_url: "https://thehive.download.strangebee.com/{{ thehive_deb_major_minor }}/deb/{{ thehive_deb_filename }}"
+thehive_deb_sha256_url: "https://thehive.download.strangebee.com/{{ thehive_deb_major_minor }}/sha256/{{ thehive_deb_filename }}.sha256"
+
+# Optional Play Framework secret override (must be >= 32 chars).
+# NOTE: When installing TheHive via DEB/RPM, a strong secret is generated automatically
+# in /etc/thehive/secret.conf; leaving this empty is recommended.
+thehive_secret: ""

@@ -1,0 +1,387 @@
+---
+# TheHive Deployment (Standalone)
+# Based on: https://docs.strangebee.com/thehive/installation/installation-guide-linux-standalone-server/
+
+- name: Update apt cache
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Install required dependencies
+  apt:
+    name:
+      - curl
+      - wget
+      - gnupg
+      - coreutils
+      - apt-transport-https
+      - git
+      - ca-certificates
+      - ca-certificates-java
+      - software-properties-common
+      - python3-pip
+      - lsb-release
+      - unzip
+    state: present
+  become: true
+
+
+- name: Install Java 11 (required by TheHive)
+  apt:
+    name:
+      - openjdk-11-jdk
+      - java-common
+    state: present
+  become: true
+
+- name: Verify Java installation
+  command: java -version
+  register: java_version
+  changed_when: false
+
+# Step 3: Install and configure Cassandra (DB)
+
+- name: Install Cassandra APT repository keyring
+  shell: |
+    set -euo pipefail
+    wget -qO - https://downloads.apache.org/cassandra/KEYS | gpg --dearmor -o /usr/share/keyrings/cassandra-archive.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/cassandra-archive.gpg
+  become: true
+
+- name: Add Cassandra repository
+  apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/cassandra-archive.gpg] https://debian.cassandra.apache.org 41x main"
+    state: present
+    filename: cassandra
+  become: true
+
+- name: Install Cassandra
+  apt:
+    name: cassandra
+    state: present
+    update_cache: true
+  become: true
+
+- name: Ensure Cassandra data directory ownership
+  file:
+    path: /var/lib/cassandra
+    state: directory
+    owner: cassandra
+    group: cassandra
+    recurse: true
+  become: true
+
+- name: Ensure Cassandra cluster name matches TheHive config
+  lineinfile:
+    path: /etc/cassandra/cassandra.yaml
+    regexp: '^cluster_name\s*:'
+    line: "cluster_name: '{{ cassandra_cluster_name }}'"
+  become: true
+  notify:
+    - restart cassandra
+    - wait for cassandra restart
+
+- name: Start and enable Cassandra service
+  systemd:
+    name: cassandra
+    state: started
+    enabled: true
+  become: true
+
+- name: Wait for Cassandra to be ready
+  wait_for:
+    port: 9042
+    delay: 10
+    timeout: 120
+  become: true
+
+- name: Ensure TheHive keyspace exists in Cassandra
+  command:
+    argv:
+      - cqlsh
+      - "{{ cassandra_listen_address }}"
+      - "9042"
+      - -e
+      - "CREATE KEYSPACE IF NOT EXISTS {{ thehive_db_name }} WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};"
+  register: thehive_cassandra_keyspace
+  changed_when: false
+  become: true
+
+# Step 4: Install and configure Elasticsearch (Index)
+
+- name: Ensure vm.max_map_count is set (required by Elasticsearch)
+  sysctl:
+    name: vm.max_map_count
+    value: '262144'
+    state: present
+    reload: true
+  become: true
+
+- name: Install Elasticsearch APT repository keyring
+  shell: |
+    set -euo pipefail
+    wget -qO - https://artifacts.elastic.co/GPG-KEY-elasticsearch | gpg --dearmor -o /usr/share/keyrings/elasticsearch-keyring.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/elasticsearch-keyring.gpg
+  become: true
+
+- name: Add Elasticsearch repository
+  apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/elasticsearch-keyring.gpg] https://artifacts.elastic.co/packages/8.x/apt stable main"
+    state: present
+    filename: elastic-8.x
+  become: true
+
+- name: Install Elasticsearch
+  apt:
+    name: elasticsearch
+    state: present
+    update_cache: true
+  become: true
+
+- name: Set Elasticsearch JVM heap size for the local lab host
+  copy:
+    dest: /etc/elasticsearch/jvm.options.d/heap.options
+    owner: root
+    group: elasticsearch
+    mode: '0644'
+    content: |
+      -Xms{{ elasticsearch_jvm_heap }}
+      -Xmx{{ elasticsearch_jvm_heap }}
+  become: true
+  notify: restart elasticsearch
+
+- name: Configure Elasticsearch for standalone (local only, no xpack security)
+  copy:
+    dest: /etc/elasticsearch/elasticsearch.yml
+    mode: '0644'
+    content: |
+      cluster.name: {{ elasticsearch_cluster_name }}
+      node.name: {{ inventory_hostname }}
+      network.host: 127.0.0.1
+      http.port: 9200
+      discovery.type: single-node
+      path.data: /var/lib/elasticsearch
+      path.logs: /var/log/elasticsearch
+      xpack.security.enabled: false
+      xpack.security.http.ssl.enabled: false
+      xpack.security.transport.ssl.enabled: false
+      xpack.security.autoconfiguration.enabled: false
+  become: true
+  notify: restart elasticsearch
+
+- name: Ensure Elasticsearch data/log directories exist and are writable
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: elasticsearch
+    group: elasticsearch
+    mode: '2750'
+  loop:
+    - /var/lib/elasticsearch
+    - /var/log/elasticsearch
+  become: true
+
+- name: Start and enable Elasticsearch service
+  systemd:
+    name: elasticsearch
+    state: started
+    enabled: true
+  become: true
+
+- name: Wait for Elasticsearch to be ready
+  wait_for:
+    port: 9200
+    delay: 10
+    timeout: 180
+  become: true
+
+# Step 5: Install and configure TheHive
+
+- name: Preflight - check DNS resolution for TheHive download host
+  command: getent ahostsv4 thehive.download.strangebee.com
+  register: thehive_download_dns
+  changed_when: false
+  failed_when: false
+
+- name: Fail early if TheHive download host is not resolvable
+  fail:
+    msg: >-
+      DNS resolution failed on {{ inventory_hostname }} for thehive.download.strangebee.com.
+      Current resolver: {{ (ansible_facts.resolv_conf.nameservers | default([])) | join(', ') }}
+  when: thehive_download_dns.rc != 0
+
+- name: Download TheHive DEB package
+  get_url:
+    url: "{{ thehive_deb_url }}"
+    dest: "/tmp/{{ thehive_deb_filename }}"
+    mode: '0644'
+  become: true
+
+- name: Download TheHive DEB SHA256 file
+  get_url:
+    url: "{{ thehive_deb_sha256_url }}"
+    dest: "/tmp/{{ thehive_deb_filename }}.sha256"
+    mode: '0644'
+  become: true
+
+- name: Verify TheHive DEB SHA256
+  shell: |
+    set -euo pipefail
+    expected="$(cut -d' ' -f1 /tmp/{{ thehive_deb_filename }}.sha256 | tr -d '\n')"
+    actual="$(sha256sum /tmp/{{ thehive_deb_filename }} | awk '{print $1}')"
+    test "$expected" = "$actual"
+  args:
+    executable: /bin/bash
+  changed_when: false
+  become: true
+
+- name: Install TheHive from local DEB
+  apt:
+    deb: "/tmp/{{ thehive_deb_filename }}"
+    state: present
+    update_cache: true
+  become: true
+
+- name: Validate thehive_secret override (must be >= 32 chars)
+  assert:
+    that:
+      - (thehive_secret | length) >= 32
+    fail_msg: >-
+      thehive_secret must be at least 32 characters (HS256 requires >= 256 bits).
+      Either provide a longer secret, or leave thehive_secret empty to use /etc/thehive/secret.conf.
+  when: (thehive_secret | default('') | length) > 0
+
+- name: Check if TheHive secret.conf exists
+  stat:
+    path: /etc/thehive/secret.conf
+  register: thehive_secret_conf
+  become: true
+
+- name: Generate a strong TheHive application secret (only when secret.conf is missing)
+  shell: |
+    set -euo pipefail
+    python3 - <<'PY'
+    import secrets
+    import string
+
+    alphabet = string.ascii_letters + string.digits
+    print(''.join(secrets.choice(alphabet) for _ in range(64)))
+    PY
+  args:
+    executable: /bin/bash
+  register: thehive_generated_secret
+  changed_when: false
+  when:
+    - not thehive_secret_conf.stat.exists
+    - (thehive_secret | default('') | length) == 0
+  become: true
+
+- name: Create /etc/thehive/secret.conf when missing
+  copy:
+    dest: /etc/thehive/secret.conf
+    owner: thehive
+    group: thehive
+    mode: '0400'
+    content: |
+      play.http.secret.key="{{ (thehive_secret | default('')) if (thehive_secret | default('') | length) > 0 else thehive_generated_secret.stdout }}"
+  when: not thehive_secret_conf.stat.exists
+  become: true
+
+- name: Ensure /etc/thehive/secret.conf permissions are restrictive
+  file:
+    path: /etc/thehive/secret.conf
+    owner: thehive
+    group: thehive
+    mode: '0400'
+  become: true
+
+- name: Ensure TheHive file storage directory exists
+  file:
+    path: /opt/thp/thehive/files
+    state: directory
+    owner: thehive
+    group: thehive
+    mode: '0700'
+  become: true
+
+- name: Deploy TheHive configuration
+  template:
+    src: application.conf.j2
+    dest: /etc/thehive/application.conf
+    owner: thehive
+    group: thehive
+    mode: '0600'
+  become: true
+  notify: restart thehive
+
+- name: Start and enable TheHive service
+  systemd:
+    name: thehive
+    state: started
+    enabled: true
+  become: true
+
+- name: Wait for TheHive to be ready
+  wait_for:
+    port: 9000
+    delay: 15
+    timeout: 180
+
+- name: Verify TheHive HTTP responds
+  uri:
+    url: http://127.0.0.1:9000
+    return_content: no
+    status_code:
+      - 200
+      - 302
+      - 401
+  register: thehive_http_check
+  changed_when: false
+  become: true
+
+- name: Check if UFW is active
+  command: ufw status
+  register: thehive_ufw_status
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Allow TheHive UI port (9000/tcp) in UFW when active
+  command: ufw allow 9000/tcp
+  register: thehive_ufw_allow_9000
+  changed_when: "'Rules updated' in (thehive_ufw_allow_9000.stdout | default('')) or 'Rule added' in (thehive_ufw_allow_9000.stdout | default(''))"
+  when:
+    - thehive_ufw_status.rc == 0
+    - "'Status: active' in (thehive_ufw_status.stdout | default(''))"
+  become: true
+
+# Step 5: Basic security
+
+- name: Create systemd drop-in directory
+  file:
+    path: /etc/systemd/system/thehive.service.d
+    state: directory
+  become: true
+
+- name: Configure TheHive service limits
+  copy:
+    content: |
+      [Service]
+      LimitNOFILE=65536
+    dest: /etc/systemd/system/thehive.service.d/limits.conf
+  become: true
+  notify:
+    - reload systemd
+    - restart thehive
+
+- name: Create incident case templates via TheHive API (Ansible only)
+  include_tasks:
+    file: case_templates.yml
+    apply:
+      tags: create_case_template
+  tags: create_case_template

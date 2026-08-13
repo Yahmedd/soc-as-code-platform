@@ -1,0 +1,12 @@
+<group name="suricata,iso27001,">
+{% for r in suricata_iso27001_custom_rules | sort(attribute='sid') %}
+{% set _sid = r.sid | int %}
+{% set _wazuh_rule_id = 900000 + (_sid % 100000) %}
+  <rule id="{{ _wazuh_rule_id }}" level="{{ r.wazuh_level | int }}">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">{{ _sid }}</field>
+    <description>Suricata: {{ r.msg }}</description>
+    <group>suricata_iso27001,</group>
+  </rule>
+{% endfor %}
+</group>

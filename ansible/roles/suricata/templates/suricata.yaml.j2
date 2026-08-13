@@ -1,0 +1,71 @@
+%YAML 1.1
+---
+
+vars:
+  address-groups:
+    HOME_NET: "{{ suricata_home_net }}"
+    EXTERNAL_NET: "!$HOME_NET"
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    SIP_SERVERS: "$EXTERNAL_NET"
+    FTP_SERVERS: "$EXTERNAL_NET"
+    SSH_SERVERS: "$EXTERNAL_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: "1521"
+    SSH_PORTS: "22"
+
+    # Common additional groups referenced by ET/Open rules.
+    DNS_PORTS: "53"
+    SMTP_PORTS: "25"
+    MAIL_PORTS: "25"
+    FTP_PORTS: "21"
+    SIP_PORTS: "5060"
+    TELNET_PORTS: "23"
+    SQL_PORTS: "1433"
+    MYSQL_PORTS: "3306"
+
+  # Optional threshold/suppress rules (managed by Ansible)
+  threshold-file: /etc/suricata/threshold.config
+
+af-packet:
+  - interface: {{ suricata_interface }}
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: /var/log/suricata/eve.json
+      types:
+        - alert
+        - http
+        - dns
+        - tls
+
+app-layer:
+  protocols:
+    dnp3:
+      enabled: yes
+    modbus:
+      enabled: yes
+
+# Some Suricata 6 builds expect app-layer protocol toggles under
+# "app-layer.protocols" while the rules language protocol keywords
+# (e.g., "alert dnp3") are controlled by these decoders.
+decoder:
+  dnp3:
+    enabled: yes
+  modbus:
+    enabled: yes
+
+rule-files:
+  - /var/lib/suricata/rules/suricata.rules
+  - /etc/suricata/rules/custom/custom.rules

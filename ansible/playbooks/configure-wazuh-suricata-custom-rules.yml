@@ -1,0 +1,22 @@
+---
+# Deploy custom Wazuh rules that promote our Suricata ISO 27001 SIDs
+# to the desired Wazuh alert levels (typically >= 12).
+#
+# Usage:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg \
+#   ansible-playbook -i ansible/inventories/production/hosts.yml \
+#     ansible/playbooks/configure-wazuh-suricata-custom-rules.yml
+
+- name: Configure Wazuh Suricata custom rules (ISO27001)
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  roles:
+    - role: wazuh_suricata_rules
+
+  handlers:
+    - name: Restart Wazuh manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted

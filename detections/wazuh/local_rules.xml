@@ -1,0 +1,142 @@
+<!--
+  SOCaaC Custom Detection Rules
+  
+  Purpose: Production-grade detection rules aligned with MITRE ATT&CK
+  Author: SOCaaC Project
+  Date: February 9, 2026
+  Status: Production Ready
+  
+  Rules Overview:
+  - 100001-100010: Core attack detection rules
+  - Aligned with MITRE ATT&CK Framework
+  - Tested against common attack scenarios
+  
+  Deployment: /var/ossec/etc/rules/local_rules.xml
+-->
+
+<group name="local,soc,custom,">
+
+  <!-- Rule 100001: SSH Brute Force Detection -->
+  <!-- MITRE ATT&CK: T1110.001 - Credential Access / Brute Force: Password Guessing -->
+  <rule id="100001" level="10" frequency="5" timeframe="300">
+    <if_matched_sid>5710</if_matched_sid>
+    <same_source_ip />
+    <description>SSH brute force attack detected (5 failed logins from same IP in 5 minutes) - MITRE T1110.001</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_failures,brute_force,</group>
+  </rule>
+
+  <!-- Rule 100002: Suspicious sudo shell execution -->
+  <!-- MITRE ATT&CK: T1059.004 - Execution / Unix Shell -->
+  <rule id="100002" level="12">
+    <match>sudo: </match>
+    <match type="pcre2">COMMAND=.*bash(?:\s+-c)?</match>
+    <description>Suspicious command execution via sudo (bash / bash -c) - MITRE T1059.004</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+    <group>execution,command_and_scripting_interpreter,</group>
+  </rule>
+
+  <!-- Rule 100003: Cron Job Persistence Mechanism -->
+  <!-- MITRE ATT&CK: T1053.003 - Persistence / Scheduled Task: Cron -->
+  <rule id="100003" level="8">
+    <if_sid>533</if_sid>
+    <match>crontab|/etc/cron|/var/spool/cron</match>
+    <description>Cron job modification detected (persistence mechanism) - MITRE T1053.003</description>
+    <mitre>
+      <id>T1053.003</id>
+    </mitre>
+    <group>persistence,cron,</group>
+  </rule>
+
+  <!-- Rule 100004: Malicious File Creation in /tmp -->
+  <!-- MITRE ATT&CK: T1059.004 - Execution / Unix Shell -->
+  <rule id="100004" level="9">
+    <if_sid>554</if_sid>
+    <match>/tmp/</match>
+    <match type="pcre2">\.sh$|\.py$|\.elf$|\.so$</match>
+    <description>Suspicious executable file created in /tmp/ - MITRE T1059.004</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+    <group>file_monitoring,execution,</group>
+  </rule>
+
+  <!-- Rule 100005: Systemd Service Creation -->
+  <!-- MITRE ATT&CK: T1543.002 - Persistence / Systemd Service -->
+  <rule id="100005" level="10">
+    <if_sid>554</if_sid>
+    <match>/etc/systemd/system/|/lib/systemd/system/</match>
+    <match>.service</match>
+    <description>New systemd service file created - MITRE T1543.002</description>
+    <mitre>
+      <id>T1543.002</id>
+    </mitre>
+    <group>persistence,systemd,</group>
+  </rule>
+
+  <!-- Rule 100006: Password File Access -->
+  <!-- MITRE ATT&CK: T1003.008 - Credential Access / /etc/passwd and /etc/shadow -->
+  <rule id="100006" level="12">
+    <if_sid>550</if_sid>
+    <match>/etc/shadow|/etc/passwd</match>
+    <description>Password file accessed (/etc/shadow or /etc/passwd) - MITRE T1003.008</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
+    <group>credential_access,passwords,</group>
+  </rule>
+
+  <!-- Rule 100007: SetUID Binary Execution -->
+  <!-- MITRE ATT&CK: T1548.001 - Privilege Escalation / Setuid and Setgid -->
+  <rule id="100007" level="11">
+    <if_sid>592</if_sid>
+    <match>setuid|setgid</match>
+    <description>SetUID/SetGID binary executed (privilege escalation) - MITRE T1548.001</description>
+    <mitre>
+      <id>T1548.001</id>
+    </mitre>
+    <group>privilege_escalation,setuid,</group>
+  </rule>
+
+  <!-- Rule 100008: Suspicious Network Connections -->
+  <!-- MITRE ATT&CK: T1071.001 - Command and Control / Web Protocols -->
+  <rule id="100008" level="10">
+    <if_sid>5715</if_sid>
+    <match>port 4444|port 5555|port 6666|port 8888|port 9999</match>
+    <description>Suspicious outbound connection to common C2 port - MITRE T1071.001</description>
+    <mitre>
+      <id>T1071.001</id>
+    </mitre>
+    <group>command_and_control,network,</group>
+  </rule>
+
+  <!-- Rule 100009: Log Deletion Attempts -->
+  <!-- MITRE ATT&CK: T1070.002 - Defense Evasion / Clear Linux or Mac System Logs -->
+  <rule id="100009" level="13">
+    <if_sid>550,553</if_sid>
+    <match>/var/log/</match>
+    <match>rm |shred |unlink </match>
+    <description>Log file deletion attempt detected (anti-forensics) - MITRE T1070.002</description>
+    <mitre>
+      <id>T1070.002</id>
+    </mitre>
+    <group>defense_evasion,anti_forensics,</group>
+  </rule>
+
+  <!-- Rule 100010: Docker Container Escape Attempt -->
+  <!-- MITRE ATT&CK: T1611 - Privilege Escalation / Escape to Host -->
+  <rule id="100010" level="14">
+    <if_sid>530</if_sid>
+    <match>docker|runc|proc/self/exe|.dockerenv</match>
+    <description>Potential Docker container escape attempt - MITRE T1611</description>
+    <mitre>
+      <id>T1611</id>
+    </mitre>
+    <group>container_security,privilege_escalation,</group>
+  </rule>
+
+</group>

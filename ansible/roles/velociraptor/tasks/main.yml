@@ -1,0 +1,214 @@
+---
+# Velociraptor EDR Deployment
+
+- name: Create Velociraptor directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  become: yes
+  loop:
+    - /opt/velociraptor
+    - "{{ velociraptor_datastore_path }}"
+    - "{{ velociraptor_logs_path }}"
+
+- name: Download Velociraptor binary
+  get_url:
+    url: "https://github.com/Velocidex/velociraptor/releases/download/v{{ velociraptor_version }}/velociraptor-v{{ velociraptor_version }}-linux-amd64"
+    dest: /opt/velociraptor/velociraptor
+    mode: '0755'
+  become: yes
+
+- name: Check if Velociraptor server config exists
+  stat:
+    path: /opt/velociraptor/server.config.yaml
+  register: velociraptor_server_config_stat
+  become: yes
+
+- name: Write Velociraptor config merge file (for first-time generation)
+  copy:
+    dest: /opt/velociraptor/velociraptor-config-merge.json
+    mode: '0600'
+    content: |
+      {
+        "Frontend": {
+          "bind_address": "{{ velociraptor_frontend_bind_address | default('0.0.0.0') }}",
+          "bind_port": {{ velociraptor_frontend_port | default(8000) }},
+          "hostname": "{{ velociraptor_frontend_hostname | default(ansible_host) }}"
+        },
+        "GUI": {
+          "bind_address": "{{ velociraptor_gui_bind_address | default('0.0.0.0') }}",
+          "bind_port": {{ velociraptor_gui_port | default(8889) }}
+        },
+        "Client": {
+          "server_urls": [
+            "https://{{ velociraptor_frontend_hostname | default(ansible_host) }}:{{ velociraptor_frontend_port | default(8000) }}/"
+          ]
+        }
+      }
+  when: velociraptor_regenerate_config | default(false) or not velociraptor_server_config_stat.stat.exists
+  become: yes
+
+- name: Generate Velociraptor server config (non-interactive, first-time)
+  shell: |
+    set -euo pipefail
+    umask 077
+    /opt/velociraptor/velociraptor config generate --no-interactive --merge_file /opt/velociraptor/velociraptor-config-merge.json > /opt/velociraptor/server.config.yaml
+  args:
+    executable: /bin/bash
+  when: velociraptor_regenerate_config | default(false) or not velociraptor_server_config_stat.stat.exists
+  become: yes
+  notify: restart velociraptor
+
+- name: Ensure GUI bind address is correct (no key regeneration)
+  shell: |
+    set -euo pipefail
+    desired="{{ velociraptor_gui_bind_address | default('0.0.0.0') }}"
+    current="$(awk '/^GUI:/{f=1;next} f && $1=="bind_address:" {print $2; exit}' /opt/velociraptor/server.config.yaml || true)"
+    if [ -z "$current" ]; then
+      exit 0
+    fi
+    if [ "$current" != "$desired" ]; then
+      sed -i "/^GUI:/,/^[A-Z]/{s/^  bind_address: .*/  bind_address: ${desired}/}" /opt/velociraptor/server.config.yaml
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: velociraptor_gui_bind_fix
+  changed_when: "'changed' in (velociraptor_gui_bind_fix.stdout | default(''))"
+  become: yes
+  notify: restart velociraptor
+
+- name: Ensure Frontend hostname is correct (clients + URLs)
+  shell: |
+    set -euo pipefail
+    desired="{{ velociraptor_frontend_hostname | default(ansible_host) }}"
+    current="$(awk '/^Frontend:/{f=1;next} f && $1=="hostname:" {print $2; exit}' /opt/velociraptor/server.config.yaml || true)"
+    if [ -z "$current" ]; then
+      exit 0
+    fi
+    if [ "$current" != "$desired" ]; then
+      sed -i "/^Frontend:/,/^  bind_address:/{s/^  hostname: .*/  hostname: ${desired}/}" /opt/velociraptor/server.config.yaml
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: velociraptor_frontend_hostname_fix
+  changed_when: "'changed' in (velociraptor_frontend_hostname_fix.stdout | default(''))"
+  become: yes
+  notify: restart velociraptor
+
+- name: Ensure Frontend bind_port is correct
+  shell: |
+    set -euo pipefail
+    desired="{{ velociraptor_frontend_port | default(8000) }}"
+    current="$(awk '/^Frontend:/{f=1;next} f && $1=="bind_port:" {print $2; exit}' /opt/velociraptor/server.config.yaml || true)"
+    if [ -z "$current" ]; then
+      exit 0
+    fi
+    if [ "$current" != "$desired" ]; then
+      sed -i "/^Frontend:/,/^  certificate:/{s/^  bind_port: .*/  bind_port: ${desired}/}" /opt/velociraptor/server.config.yaml
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: velociraptor_frontend_port_fix
+  changed_when: "'changed' in (velociraptor_frontend_port_fix.stdout | default(''))"
+  become: yes
+  notify: restart velociraptor
+
+- name: Ensure Client server_urls points to the reachable frontend
+  shell: |
+    set -euo pipefail
+    desired="https://{{ velociraptor_frontend_hostname | default(ansible_host) }}:{{ velociraptor_frontend_port | default(8000) }}/"
+    current="$(awk '/^Client:/{f=1} f && /^  - https:/{print $2; exit}' /opt/velociraptor/server.config.yaml || true)"
+    if [ -z "$current" ]; then
+      exit 0
+    fi
+    if [ "$current" != "$desired" ]; then
+      sed -i "/^Client:/,/^  ca_certificate:/{s|^  - https://.*|  - ${desired}|}" /opt/velociraptor/server.config.yaml
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: velociraptor_client_urls_fix
+  changed_when: "'changed' in (velociraptor_client_urls_fix.stdout | default(''))"
+  become: yes
+  notify: restart velociraptor
+
+- name: Check if UFW is active
+  command: ufw status
+  register: velociraptor_ufw_status
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Allow Velociraptor Frontend port in UFW when active
+  command: "ufw allow {{ velociraptor_frontend_port | default(8000) }}/tcp"
+  register: velociraptor_ufw_allow_frontend
+  changed_when: >-
+    'Rules updated' in (velociraptor_ufw_allow_frontend.stdout | default('')) or
+    'Rule added' in (velociraptor_ufw_allow_frontend.stdout | default(''))
+  when:
+    - velociraptor_ufw_status.rc == 0
+    - "'Status: active' in (velociraptor_ufw_status.stdout | default(''))"
+  become: true
+
+- name: Allow Velociraptor GUI port in UFW when active
+  command: "ufw allow {{ velociraptor_gui_port | default(8889) }}/tcp"
+  register: velociraptor_ufw_allow_gui
+  changed_when: >-
+    'Rules updated' in (velociraptor_ufw_allow_gui.stdout | default('')) or
+    'Rule added' in (velociraptor_ufw_allow_gui.stdout | default(''))
+  when:
+    - velociraptor_ufw_status.rc == 0
+    - "'Status: active' in (velociraptor_ufw_status.stdout | default(''))"
+  become: true
+
+- name: Create Velociraptor systemd service
+  template:
+    src: velociraptor.service.j2
+    dest: /etc/systemd/system/velociraptor.service
+    mode: '0644'
+  become: yes
+  notify: reload systemd
+
+- name: Start and enable Velociraptor
+  systemd:
+    name: velociraptor
+    state: started
+    enabled: yes
+    daemon_reload: yes
+  become: yes
+
+- name: Check if Velociraptor admin user exists
+  command: "/opt/velociraptor/velociraptor --config /opt/velociraptor/server.config.yaml user show {{ velociraptor_admin_user }}"
+  register: velociraptor_admin_user_show
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Create Velociraptor admin user (or reset password when requested)
+  command: "/opt/velociraptor/velociraptor --config /opt/velociraptor/server.config.yaml user add --role administrator {{ velociraptor_admin_user }} {{ velociraptor_admin_password }}"
+  no_log: true
+  register: velociraptor_admin_user_add
+  changed_when: true
+  when:
+    - velociraptor_admin_user_show.rc != 0 or (velociraptor_reset_admin_password | default(false))
+  become: true
+
+- name: Wait for Velociraptor GUI to be ready
+  wait_for:
+    port: "{{ velociraptor_gui_port }}"
+    host: "127.0.0.1"
+    delay: 5
+    timeout: 60
+  become: yes
+
+- name: Wait for Velociraptor frontend to be ready
+  wait_for:
+    port: "{{ velociraptor_frontend_port }}"
+    host: "127.0.0.1"
+    delay: 5
+    timeout: 60
+  become: yes

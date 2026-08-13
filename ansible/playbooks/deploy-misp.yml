@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# MISP Threat Intelligence Platform Deployment Playbook
+# =============================================================================
+# Description: Deploys MISP using official ansible-MISP role
+# Requirements: Ubuntu 24.04 LTS, 4 CPU, 8GB RAM, 100GB disk
+# Deployment Time: 30-45 minutes
+# =============================================================================
+
+- name: Deploy MISP Threat Intelligence Platform
+  hosts: threat_intel
+  become: yes
+  
+  roles:
+    - role: ../../test/ansible-MISP
+      tags: misp
+
+  post_tasks:
+    - name: Display MISP access information
+      debug:
+        msg:
+          - "============================================================"
+          - "  MISP Deployment Complete!"
+          - "============================================================"
+          - ""
+          - "Access MISP Dashboard:"
+          - "  URL: https://{{ ansible_host }}"
+          - "  Username: {{ misp_web_user }}"
+          - "  Password: {{ misp_web_pass }}"
+          - ""
+          - "IMPORTANT: Change the admin password immediately!"
+          - "  Navigate to: Administration → List Users → Edit admin"
+          - ""
+          - "Next Steps:"
+          - "  1. Login and change admin password"
+          - "  2. Configure organization (Administration → List Organisations)"
+          - "  3. Enable additional threat feeds (Sync Actions → List Feeds)"
+          - "  4. Generate API key for automation (Administration → List Users → Auth Keys)"
+          - "  5. Integrate with Wazuh/Suricata (export IOCs)"
+          - "  6. Integrate with TheHive (configure MISP analyzer)"
+          - ""
+          - "Documentation:"
+          - "  Step-by-step: ansible/STEP_BY_STEP_MISP.md"
+          - "  Comprehensive: ansible/test/ansible-MISP/DEPLOYMENT_DOC.md (to be created)"
+          - ""
+          - "Default Enabled Feeds:"
+          - "  - CIRCL OSINT Feed (feed ID: 1)"
+          - "  - The Botvrij.eu Data (feed ID: 2)"
+          - ""
+          - "Background Workers:"
+          - "  Check status: sudo supervisorctl status"
+          - "  View logs: sudo tail -f /var/www/MISP/app/tmp/logs/error.log"
+          - ""
+          - "============================================================"
+      tags: always
+
+    - name: Display service verification commands
+      debug:
+        msg:
+          - ""
+          - "Verify Deployment:"
+          - "  sudo systemctl status apache2"
+          - "  sudo systemctl status mysql"
+          - "  sudo systemctl status redis"
+          - "  sudo supervisorctl status"
+          - ""
+          - "Test HTTPS access:"
+          - "  curl -k -I https://{{ ansible_host }}"
+          - ""
+          - "Check disk space (feeds grow over time):"
+          - "  df -h /var/www"
+          - ""
+      tags: always

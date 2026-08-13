@@ -1,0 +1,38 @@
+---
+# Sprint 4 — Configure Atomic Red Team (skeleton, non-destructive)
+# This playbook prepares a safe runner host and provides operator instructions.
+
+- name: "SPRINT 4 - TASK 2: Configure Atomic Red Team (Skeleton)"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    atomic_repo: "/opt/atomic-red-team"
+    runner_host: "soc-ubuntu-endpoint-01"
+
+  tasks:
+    - name: "Ensure results directory exists"
+      file:
+        path: "tests/attack-scenarios/results"
+        state: directory
+
+    - name: "Prepare runner host: display manual steps"
+      debug:
+        msg: |
+          To safely use Atomic Red Team:
+          1) On an isolated test host ({{ runner_host }}), clone the repo:
+             git clone https://github.com/redcanaryco/atomic-red-team.git {{ atomic_repo }}
+          2) Manually review the YAML for the technique you plan to run under {{ atomic_repo }}/atomics/
+          3) Execute modules interactively on the test host after confirming scope and backups.
+
+    - name: "Create operator instruction file"
+      copy:
+        dest: "tests/attack-scenarios/atomic-instructions.txt"
+        content: |
+          Atomic Red Team runner preparation complete.
+          Follow the steps printed during the playbook run to clone and review modules.
+          THIS PLAYBOOK WILL NOT EXECUTE OFFENSIVE MODULES.
+
+    - name: "Display mapping suggestion"
+      debug:
+        msg: "Create tests/attack-scenarios/atomic-mapping.yml mapping techniques to Sprint4 scenarios and expected telemetry."

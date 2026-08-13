@@ -1,0 +1,171 @@
+---
+- name: SOCaaC Minimal Baseline Hardening (Ubuntu 22.04)
+  hosts: all
+  become: true
+
+  vars:
+    allowed_ssh_user: ubuntu
+    socaac_hosts_entries:
+      - { ip: "192.0.2.50", names: ["suricata-01"] }
+      - { ip: "192.0.2.51", names: ["velociraptor-01"] }
+      - { ip: "192.0.2.52", names: ["wazuh-aio-01", "grafana-01"] }
+      - { ip: "192.0.2.53", names: ["thehive-01", "cortex-01"] }
+      - { ip: "192.0.2.54", names: ["misp-01"] }
+
+  tasks:
+
+  #################################################
+  # 1️⃣ System Update & Basic Security
+  #################################################
+
+  - name: Wait for apt/dpkg locks to be released
+    shell: |
+      set -e
+      while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || \
+            fuser /var/lib/dpkg/lock >/dev/null 2>&1 || \
+            fuser /var/cache/apt/archives/lock >/dev/null 2>&1; do
+        sleep 3
+      done
+    args:
+      executable: /bin/bash
+    changed_when: false
+
+  - name: Install minimal baseline packages
+    apt:
+      name:
+        - auditd
+        - rsyslog
+        - chrony
+        - ufw
+      state: present
+      update_cache: yes
+
+  - name: Ensure auditd is enabled
+    service:
+      name: auditd
+      enabled: yes
+      state: started
+    failed_when: false
+
+  - name: Ensure rsyslog is enabled
+    systemd:
+      name: rsyslog
+      enabled: yes
+      state: started
+
+  - name: Ensure chrony is enabled
+    service:
+      name: chrony
+      enabled: yes
+      state: started
+    failed_when: false
+
+  - name: Ensure systemd-timesyncd is enabled (fallback if chrony not used)
+    service:
+      name: systemd-timesyncd
+      enabled: yes
+      state: started
+    failed_when: false
+
+  # Note: intentionally no "disable unused services" in minimal baseline.
+
+  #################################################
+  # 1.2️⃣ /etc/hosts baseline (SOCaaC)
+  #################################################
+
+  - name: Add SOCaaC hosts block to /etc/hosts
+    blockinfile:
+      path: /etc/hosts
+      marker: "# {mark} SOCaaC hosts"
+      block: |
+        {% for item in socaac_hosts_entries %}
+        {{ item.ip }}  {{ item.names | join(' ') }}
+        {% endfor %}
+
+  #################################################
+  # 2️⃣ SSH Hardening
+  #################################################
+
+  - name: Disable root SSH login
+    lineinfile:
+      path: /etc/ssh/sshd_config
+      regexp: '^PermitRootLogin'
+      line: 'PermitRootLogin no'
+      create: yes
+
+  - name: Disable password authentication
+    lineinfile:
+      path: /etc/ssh/sshd_config
+      regexp: '^PasswordAuthentication'
+      line: 'PasswordAuthentication no'
+      create: yes
+
+  - name: Restrict SSH to allowed user
+    lineinfile:
+      path: /etc/ssh/sshd_config
+      regexp: '^AllowUsers'
+      line: "AllowUsers {{ allowed_ssh_user }}"
+      create: yes
+
+  - name: Restart SSH
+    systemd:
+      name: ssh
+      state: restarted
+
+  #################################################
+  # 3️⃣ Firewall Baseline (Lab Mode)
+  #################################################
+
+  - name: Allow SSH
+    ufw:
+      rule: allow
+      name: OpenSSH
+
+  - name: Allow Wazuh Dashboard (HTTPS)
+    ufw:
+      rule: allow
+      port: "443"
+      proto: tcp
+
+  - name: Allow Wazuh Dashboard (default OpenSearch Dashboards port if used)
+    ufw:
+      rule: allow
+      port: "5601"
+      proto: tcp
+
+  - name: Allow Grafana (Monitoring UI)
+    ufw:
+      rule: allow
+      port: "3000"
+      proto: tcp
+    when: "'monitoring' in group_names or 'wazuh_all_in_one' in group_names"
+
+  - name: Allow Velociraptor Frontend (client comms)
+    ufw:
+      rule: allow
+      port: "{{ velociraptor_frontend_port | default(8000) }}"
+      proto: tcp
+    when: "'edr_servers' in group_names"
+
+  - name: Allow Velociraptor GUI (admin UI)
+    ufw:
+      rule: allow
+      port: "{{ velociraptor_gui_port | default(8889) }}"
+      proto: tcp
+    when: "'edr_servers' in group_names"
+
+  - name: Default deny incoming
+    ufw:
+      direction: incoming
+      policy: deny
+
+  - name: Default allow outgoing
+    ufw:
+      direction: outgoing
+      policy: allow
+
+  - name: Enable UFW
+    ufw:
+      state: enabled
+    environment:
+      UFW_FORCE: "yes"

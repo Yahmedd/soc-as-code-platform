@@ -1,0 +1,314 @@
+---
+- name: Validate alert visualization (Grafana + Wazuh Indexer)
+  hosts: monitoring
+  gather_facts: false
+
+  vars:
+    grafana_local_url: "{{ grafana_protocol | default('http') }}://127.0.0.1:{{ grafana_port | default(3000) }}"
+    opensearch_local_url: "{{ wazuh_indexer_url | default('https://127.0.0.1:9200') }}"
+
+    expected_dashboard_uid: "soc-overview-minimal"
+    expected_datasource_uid: "{{ grafana_wazuh_datasource_uid | default('wazuh-es') }}"
+
+    # If true, the play fails when no alerts exist in the last 24h.
+    validate_require_recent_alerts: false
+
+    # Query window for the OpenSearch _count request.
+    validate_recent_window: "now-24h"
+
+    # Use the Grafana datasource proxy for queries by default.
+    # This ensures validation hits the exact same OpenSearch endpoint Grafana dashboards use.
+    validate_count_via_grafana_proxy: true
+
+    # Optional fallback time field to try when the default time field yields 0 results.
+    # Only used when wazuh_indexer_time_field is not explicitly set by the user.
+    validate_time_field_fallback: "timestamp"
+
+  tasks:
+    - name: Validate required variables are provided
+      assert:
+        that:
+          - grafana_admin_user is defined
+          - grafana_admin_password is defined
+          - (grafana_admin_password | string | length) >= 12
+          - (validate_count_via_grafana_proxy | bool) or (wazuh_indexer_password is defined)
+          - (validate_count_via_grafana_proxy | bool) or ((wazuh_indexer_password | string | length) >= 8)
+        fail_msg: >-
+          Missing/weak credentials.
+
+          Provide secrets securely via one of:
+          - repo-root/.secrets/grafana.yml (gitignored)
+          - Or pass with: -e grafana_admin_password='...'
+          - If validate_count_via_grafana_proxy=false, also pass: -e wazuh_indexer_password='...'
+
+    - name: Gather service status
+      service_facts:
+
+    - name: Ensure Grafana service is running
+      assert:
+        that:
+          - "'grafana-server.service' in ansible_facts.services"
+          - ansible_facts.services['grafana-server.service'].state == 'running'
+        fail_msg: "Grafana service is not running on the target host."
+
+    - name: Check Grafana HTTP health
+      uri:
+        url: "{{ grafana_local_url }}/api/health"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: grafana_health
+
+    - name: Check Grafana authentication works (basic auth)
+      uri:
+        url: "{{ grafana_local_url }}/api/user"
+        method: GET
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+        status_code: 200
+      register: grafana_user
+      no_log: true
+
+    - name: Ensure minimal SOC dashboard is present
+      uri:
+        url: "{{ grafana_local_url }}/api/dashboards/uid/{{ expected_dashboard_uid }}"
+        method: GET
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+        status_code: 200
+      register: grafana_dashboard
+      no_log: true
+
+    - name: Ensure Wazuh datasource is present
+      uri:
+        url: "{{ grafana_local_url }}/api/datasources/uid/{{ expected_datasource_uid }}"
+        method: GET
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+        status_code: 200
+      register: grafana_datasource
+      no_log: true
+
+    - name: Validate Grafana can reach OpenSearch via datasource proxy
+      uri:
+        url: "{{ grafana_local_url }}/api/datasources/proxy/uid/{{ expected_datasource_uid }}/_cluster/health"
+        method: GET
+        url_username: "{{ grafana_admin_user }}"
+        url_password: "{{ grafana_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+        status_code: 200
+        validate_certs: false
+      register: grafana_to_opensearch_health
+      no_log: true
+
+    - name: Select OpenSearch count endpoint (proxy or direct)
+      set_fact:
+        wazuh_count_base_url: >-
+          {{
+            (grafana_local_url ~ '/api/datasources/proxy/uid/' ~ expected_datasource_uid)
+            if (validate_count_via_grafana_proxy | bool)
+            else opensearch_local_url
+          }}
+        wazuh_count_username: >-
+          {{
+            grafana_admin_user
+            if (validate_count_via_grafana_proxy | bool)
+            else (wazuh_indexer_username | default('admin'))
+          }}
+        wazuh_count_password: >-
+          {{
+            grafana_admin_password
+            if (validate_count_via_grafana_proxy | bool)
+            else wazuh_indexer_password
+          }}
+      no_log: true
+
+    - name: Count recent Wazuh alerts (last 24h)
+      uri:
+        url: "{{ wazuh_count_base_url }}/_msearch"
+        method: POST
+        url_username: "{{ wazuh_count_username }}"
+        url_password: "{{ wazuh_count_password }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: application/x-ndjson
+        body: |
+          {"index":"{{ wazuh_indexer_index_pattern | default('wazuh-alerts-*') }}"}
+          {"size":0,"track_total_hits":true,"query":{"range":{"{{ wazuh_indexer_time_field | default('@timestamp') }}":{"gte":"{{ validate_recent_window }}"}}}}
+        return_content: true
+        status_code: [200, 400, 401, 403, 404, 500]
+        validate_certs: false
+      register: wazuh_alert_msearch
+      no_log: true
+
+    - name: Extract Wazuh alert count (primary time field)
+      set_fact:
+        wazuh_alerts_count_primary: >-
+          {{
+            (
+              (
+                wazuh_alert_msearch.json.responses[0].hits.total.value
+                if (wazuh_alert_msearch.json.responses[0].hits.total is mapping)
+                else wazuh_alert_msearch.json.responses[0].hits.total
+              )
+              if (
+                (wazuh_alert_msearch.json is defined)
+                and (wazuh_alert_msearch.json.responses is defined)
+                and (wazuh_alert_msearch.json.responses | length > 0)
+                and (wazuh_alert_msearch.json.responses[0].hits is defined)
+                and (wazuh_alert_msearch.json.responses[0].hits.total is defined)
+              )
+              else 0
+            ) | int
+          }}
+      when:
+        - (wazuh_alert_msearch.status | default(0) | int) == 200
+      no_log: true
+
+    - name: Explain Wazuh alert count query failure (primary time field)
+      fail:
+        msg: |-
+          Failed to query recent alert count from OpenSearch.
+
+          Mode: {{ 'via Grafana datasource proxy (uid=' ~ expected_datasource_uid ~ ')' if (validate_count_via_grafana_proxy | bool) else 'direct (url=' ~ opensearch_local_url ~ ')' }}
+          Index pattern: {{ wazuh_indexer_index_pattern | default('wazuh-alerts-*') }}
+          Time field: {{ wazuh_indexer_time_field | default('@timestamp') }}
+          Window: {{ validate_recent_window }}
+          HTTP status: {{ wazuh_alert_msearch.status | default('unknown') }}
+
+          Common causes:
+          - 401/403: bad credentials or proxy auth failure
+          - 404: index pattern doesn't exist (different index naming)
+          - 400: wrong time field (try setting -e wazuh_indexer_time_field=timestamp)
+          - 403 with message about proxied Elasticsearch: Grafana only allows POST to /_msearch via datasource proxy
+
+          Response (truncated):
+          {{ (wazuh_alert_msearch.content | default('') | string)[:800] }}
+      when:
+        - (wazuh_alert_msearch.status | default(0) | int) != 200
+
+    - name: Count recent Wazuh alerts with fallback time field (optional)
+      uri:
+        url: "{{ wazuh_count_base_url }}/_msearch"
+        method: POST
+        url_username: "{{ wazuh_count_username }}"
+        url_password: "{{ wazuh_count_password }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: application/x-ndjson
+        body: |
+          {"index":"{{ wazuh_indexer_index_pattern | default('wazuh-alerts-*') }}"}
+          {"size":0,"track_total_hits":true,"query":{"range":{"{{ validate_time_field_fallback }}":{"gte":"{{ validate_recent_window }}"}}}}
+        return_content: true
+        status_code: [200, 400, 401, 403, 404, 500]
+        validate_certs: false
+      register: wazuh_alert_msearch_fallback
+      no_log: true
+      when:
+        - (wazuh_indexer_time_field is not defined)
+        - (wazuh_alerts_count_primary is defined)
+        - (wazuh_alerts_count_primary | int) == 0
+
+    - name: Extract Wazuh alert count (fallback time field)
+      set_fact:
+        wazuh_alerts_count_fallback: >-
+          {{
+            (
+              (
+                wazuh_alert_msearch_fallback.json.responses[0].hits.total.value
+                if (wazuh_alert_msearch_fallback.json.responses[0].hits.total is mapping)
+                else wazuh_alert_msearch_fallback.json.responses[0].hits.total
+              )
+              if (
+                (wazuh_alert_msearch_fallback.json is defined)
+                and (wazuh_alert_msearch_fallback.json.responses is defined)
+                and (wazuh_alert_msearch_fallback.json.responses | length > 0)
+                and (wazuh_alert_msearch_fallback.json.responses[0].hits is defined)
+                and (wazuh_alert_msearch_fallback.json.responses[0].hits.total is defined)
+              )
+              else 0
+            ) | int
+          }}
+      when:
+        - wazuh_alert_msearch_fallback is defined
+        - not (wazuh_alert_msearch_fallback.skipped | default(false) | bool)
+        - (wazuh_alert_msearch_fallback.status | default(0) | int) == 200
+      no_log: true
+
+    - name: Explain Wazuh alert count query failure (fallback time field)
+      fail:
+        msg: |-
+          Failed to query recent alert count using fallback time field.
+
+          Mode: {{ 'via Grafana datasource proxy (uid=' ~ expected_datasource_uid ~ ')' if (validate_count_via_grafana_proxy | bool) else 'direct (url=' ~ opensearch_local_url ~ ')' }}
+          Index pattern: {{ wazuh_indexer_index_pattern | default('wazuh-alerts-*') }}
+          Time field (fallback): {{ validate_time_field_fallback }}
+          Window: {{ validate_recent_window }}
+          HTTP status: {{ wazuh_alert_msearch_fallback.status | default('unknown') }}
+
+          Response (truncated):
+          {{ (wazuh_alert_msearch_fallback.content | default('') | string)[:800] }}
+      when:
+        - wazuh_alert_msearch_fallback is defined
+        - not (wazuh_alert_msearch_fallback.skipped | default(false) | bool)
+        - (wazuh_alert_msearch_fallback.status | default(0) | int) != 200
+
+    - name: Summarize validation result
+      debug:
+        msg:
+          grafana_health: "{{ grafana_health.json | default({}) }}"
+          grafana_dashboard_uid: "{{ expected_dashboard_uid }}"
+          grafana_datasource_uid: "{{ expected_datasource_uid }}"
+          opensearch_cluster_health: "{{ grafana_to_opensearch_health.json | default({}) }}"
+          wazuh_alerts_count_last_24h: >-
+            {{
+              (
+                wazuh_alerts_count_fallback
+                if (wazuh_alerts_count_fallback is defined and (wazuh_alerts_count_fallback | int) > 0)
+                else (wazuh_alerts_count_primary | default('unknown'))
+              )
+            }}
+          wazuh_alerts_count_source: >-
+            {{
+              (
+                (
+                  (
+                    'proxy(' ~ expected_datasource_uid ~ '):'
+                    if (validate_count_via_grafana_proxy | bool)
+                    else 'direct(' ~ opensearch_local_url ~ '):'
+                  ) ~ validate_time_field_fallback
+                )
+                if (wazuh_alerts_count_fallback is defined and (wazuh_alerts_count_fallback | int) > 0)
+                else (
+                  (
+                    (
+                      'proxy(' ~ expected_datasource_uid ~ '):'
+                      if (validate_count_via_grafana_proxy | bool)
+                      else 'direct(' ~ opensearch_local_url ~ '):'
+                    ) ~ (wazuh_indexer_time_field | default('@timestamp'))
+                  )
+                )
+              )
+            }}
+
+    - name: Fail if no recent alerts are present (optional)
+      assert:
+        that:
+          - ((wazuh_alerts_count_fallback | default(wazuh_alerts_count_primary) | int) > 0)
+        fail_msg: >-
+          No recent alerts found in OpenSearch for index pattern '{{ wazuh_indexer_index_pattern | default('wazuh-alerts-*') }}'.
+
+          This usually means one of:
+          - No detections have occurred yet
+          - Wazuh is not ingesting alerts into the indexer
+          - Alert level filtering is too strict (see wazuh_alert_min_rule_level)
+
+          Generate a test detection (e.g., Suricata port scan rule) and re-run this playbook.
+      when: validate_require_recent_alerts | bool

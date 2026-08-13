@@ -1,0 +1,516 @@
+# TheHive Configuration
+thehive_version: "5.2"
+thehive_db_name: thehive
+thehive_secret: "<THEHIVE_SECRET>"  # TODO: Generate secure secret
+
+# TheHive API connection (used by Wazuh forwarding + workflow validation)
+thehive_base_url: "http://{{ ansible_host }}:9000"
+thehive_organisation: "PORTFOLIO_ORG"
+thehive_api_key: "<THEHIVE_API_KEY>"
+
+# Cassandra Configuration (TheHive's database)
+cassandra_cluster_name: "TheHive-Cluster"
+cassandra_listen_address: "{{ ansible_default_ipv4.address | default(ansible_host) }}"
+
+# Integration (for later steps)
+cortex_url: "http://192.0.2.53:9001"
+cortex_org: "cortex"
+cortex_api_key: "<CORTEX_API_KEY>"
+misp_url: "http://192.0.2.54"
+
+# ═══════════════════════════════════════════════════════════════════════
+# PORTFOLIO_ORG SOC — TheHive Case Templates (Full Production Library)
+# Portfolio SOC | IoT/OT/IT Security Operations Center
+# ═══════════════════════════════════════════════════════════════════════
+# Append this to:
+#   ansible/inventories/production/group_vars/case_management.yml
+# Deploy with:
+#   ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/deploy-thehive.yml --tags create_case_template
+# ═══════════════════════════════════════════════════════════════════════
+
+thehive_case_templates:
+
+  # ───────────────────────────────────────────────────────────────
+  # TIER 1 — CORE IR TEMPLATES (restored originals)
+  # ───────────────────────────────────────────────────────────────
+
+  - title: "Malware Infection"
+    description: |
+      Standard malware incident workflow for PORTFOLIO_ORG endpoints.
+      Triage, isolate host, collect artifacts, analyze via Cortex, eradicate, recover.
+      Covers IoT gateway malware, RATs, droppers on Linux/Windows endpoints.
+    severity: 3
+    tlp: 2
+    tags: [malware, endpoint, ir, template]
+    tasks:
+      - title: "Triage — confirm alert and scope"
+      - title: "Isolate infected host from network"
+      - title: "Collect forensic artifacts (Velociraptor)"
+      - title: "Analyze IOCs via Cortex (VirusTotal/MISP)"
+      - title: "Identify persistence mechanisms"
+      - title: "Eradication — remove malware & persistence"
+      - title: "Recovery — restore service"
+      - title: "Post-incident review & documentation"
+
+  - title: "SSH Brute Force"
+    description: |
+      SSH brute force incident workflow.
+      Confirm, identify source IPs, block, check auth logs, hunt lateral movement.
+      Critical for PORTFOLIO_ORG Linux servers and IoT management interfaces.
+    severity: 2
+    tlp: 2
+    tags: [ssh, bruteforce, initial-access, template]
+    tasks:
+      - title: "Validate alert & rule context"
+      - title: "Identify attacking IP(s)"
+      - title: "Block source IPs at firewall"
+      - title: "Review authentication logs (auth.log/Wazuh)"
+      - title: "Check for successful logins from attacker IP"
+      - title: "Hunt for lateral movement"
+      - title: "Document & close"
+
+  - title: "Phishing Email"
+    description: |
+      Phishing incident workflow.
+      Analyze headers, extract IOCs, search for related emails, block sender/URL.
+      Covers spear-phishing targeting PORTFOLIO_ORG staff and IoT project teams.
+    severity: 2
+    tlp: 2
+    tags: [phishing, email, initial-access, template]
+    tasks:
+      - title: "Collect email evidence (headers, attachments, URLs)"
+      - title: "Analyze email headers"
+      - title: "Extract IOCs (sender IP, URLs, hashes)"
+      - title: "Enrich IOCs via MISP/VirusTotal"
+      - title: "Search for similar emails across org"
+      - title: "Containment — block sender/URL"
+      - title: "User communication & awareness"
+      - title: "Document & close"
+
+  - title: "Wazuh Alert Triage (High/Critical)"
+    description: |
+      Generic triage workflow for high/critical Wazuh alerts.
+      Validate, scope, enrich, contain, document.
+      First-response template for PORTFOLIO_ORG SOC analysts.
+    severity: 2
+    tlp: 2
+    tags: [wazuh, triage, first-response, template]
+    tasks:
+      - title: "Validate alert & rule context (rule ID, level, description)"
+      - title: "Identify affected host/user"
+      - title: "Collect key logs and artifacts"
+      - title: "Enrich IOCs via MISP/Cortex"
+      - title: "Scope impact (check related alerts)"
+      - title: "Containment & escalation decision"
+      - title: "Document findings"
+
+  - title: "Suricata IDS Alert (Exploit/C2 Suspected)"
+    description: |
+      Network IDS workflow for suspected exploit or C2 traffic.
+      Validate signature, extract IOCs, scope traffic, block, pivot to endpoint.
+      Critical for PORTFOLIO_ORG network perimeter and IoT segment monitoring.
+    severity: 3
+    tlp: 2
+    tags: [suricata, ids, network, c2, template]
+    tasks:
+      - title: "Validate signature & false-positive check"
+      - title: "Extract IOCs (IP/Domain/URI)"
+      - title: "Scope traffic (time window, internal hosts)"
+      - title: "Block/contain (FW/Proxy/NAC)"
+      - title: "Pivot to endpoint investigation"
+      - title: "Enrich IOCs via MISP/VirusTotal"
+      - title: "Document findings & close"
+
+  - title: "IOC Match (MISP/Wazuh)"
+    description: |
+      Workflow triggered when a known IOC is detected in PORTFOLIO_ORG environment.
+      Validate indicator, enrich, identify impacted assets, contain, eradicate.
+    severity: 3
+    tlp: 2
+    tags: [misp, ioc, threat-intel, template]
+    tasks:
+      - title: "Validate IOC & confidence level"
+      - title: "Enrich IOC via MISP/Cortex"
+      - title: "Search environment for all matches"
+      - title: "Identify all impacted assets/users"
+      - title: "Containment actions (block/quarantine)"
+      - title: "Eradication & recovery steps"
+      - title: "Update MISP with findings"
+
+  - title: "Endpoint Investigation (Velociraptor)"
+    description: |
+      Deep endpoint investigation workflow using Velociraptor.
+      Suspicious execution, persistence, or lateral movement on PORTFOLIO_ORG endpoints.
+    severity: 3
+    tlp: 2
+    tags: [velociraptor, endpoint, forensics, template]
+    tasks:
+      - title: "Triage endpoint (process/network/persistence)"
+      - title: "Deploy Velociraptor hunt"
+      - title: "Collect artifacts (memory, disk, network)"
+      - title: "Identify malicious activity & timeline"
+      - title: "Contain host (isolate if needed)"
+      - title: "Eradicate threat"
+      - title: "Confirm remediation"
+      - title: "Document & close"
+
+  # ───────────────────────────────────────────────────────────────
+  # TIER 2 — PORTFOLIO_ORG PRIORITY THREATS
+  # ───────────────────────────────────────────────────────────────
+
+  - title: "Ransomware Incident"
+    description: |
+      Critical ransomware response workflow for PORTFOLIO_ORG.
+      Immediate isolation, identify blast radius, preserve evidence,
+      assess backup integrity, coordinate recovery.
+      IoT/OT systems may require specialized recovery procedures.
+    severity: 3
+    tlp: 3
+    tags: [ransomware, critical, malware, ir, template]
+    tasks:
+      - title: "IMMEDIATE — Isolate all affected hosts from network"
+      - title: "Identify patient zero (first infected host)"
+      - title: "Map blast radius (all encrypted systems)"
+      - title: "Preserve forensic evidence before any recovery"
+      - title: "Identify ransomware family via Cortex/VirusTotal"
+      - title: "Check MISP for known decryptors or TTP matches"
+      - title: "Assess backup integrity and last clean state"
+      - title: "Notify management and legal (if required)"
+      - title: "Identify and close initial access vector"
+      - title: "Restore from clean backups"
+      - title: "Validate restored systems before reconnecting"
+      - title: "Post-incident review & hardening recommendations"
+
+  - title: "DDoS Attack"
+    description: |
+      DDoS response workflow for PORTFOLIO_ORG infrastructure.
+      Covers volumetric, protocol, and application-layer attacks
+      targeting PORTFOLIO_ORG IoT platforms, APIs, and web services.
+    severity: 3
+    tlp: 2
+    tags: [ddos, network, availability, template]
+    tasks:
+      - title: "Confirm DDoS — validate traffic spike vs normal baseline"
+      - title: "Identify attack type (volumetric/protocol/application)"
+      - title: "Identify source IPs/ASNs and attack vectors"
+      - title: "Activate upstream filtering or CDN protection"
+      - title: "Block attack IPs at border firewall/ISP level"
+      - title: "Monitor traffic — confirm mitigation effectiveness"
+      - title: "Assess impact on PORTFOLIO_ORG services and IoT platform"
+      - title: "Notify affected clients if SLA impacted"
+      - title: "Collect evidence for potential law enforcement"
+      - title: "Post-incident review — update DDoS runbook"
+
+  - title: "Insider Threat"
+    description: |
+      Insider threat investigation workflow for PORTFOLIO_ORG.
+      Covers data theft, sabotage, credential misuse by employees
+      with access to IoT platforms, source code, or client data.
+    severity: 3
+    tlp: 3
+    tags: [insider-threat, data-loss, privilege-abuse, template]
+    tasks:
+      - title: "Receive and validate tip/alert discreetly"
+      - title: "Identify subject — do NOT alert the individual"
+      - title: "Collect evidence quietly (logs, SIEM, DLP alerts)"
+      - title: "Review access logs (VPN, cloud, source code repos)"
+      - title: "Identify data accessed or exfiltrated"
+      - title: "Enrich with UEBA/behavioral analytics"
+      - title: "Preserve chain of custody for all evidence"
+      - title: "Brief HR and legal before any action"
+      - title: "Coordinate account suspension with HR/management"
+      - title: "Assess damage and notify affected parties"
+      - title: "Document timeline and close"
+
+  - title: "Web Application Attack"
+    description: |
+      Web application attack response for PORTFOLIO_ORG customer-facing platforms.
+      Covers SQLi, XSS, IDOR, API abuse targeting PORTFOLIO_ORG IoT dashboards,
+      APIs, and industrial digitalization portals.
+    severity: 2
+    tlp: 2
+    tags: [webapp, sqli, xss, api-abuse, template]
+    tasks:
+      - title: "Identify attack type (SQLi/XSS/IDOR/API abuse)"
+      - title: "Confirm via WAF/Suricata/web server logs"
+      - title: "Extract attacker IP and session details"
+      - title: "Block attacker IP at WAF/firewall"
+      - title: "Assess data exposure (was any data accessed?)"
+      - title: "Check for successful exploitation indicators"
+      - title: "Enrich attacker IP via AbuseIPDB/VirusTotal"
+      - title: "Notify development team of vulnerable endpoint"
+      - title: "Apply temporary mitigation (WAF rule/rate limit)"
+      - title: "Schedule permanent fix with dev team"
+      - title: "Document findings & close"
+
+  # ───────────────────────────────────────────────────────────────
+  # TIER 3 — PORTFOLIO_ORG IoT/OT SPECIFIC TEMPLATES
+  # ───────────────────────────────────────────────────────────────
+
+  - title: "IoT Device Compromise"
+    description: |
+      Incident response for compromised IoT devices in PORTFOLIO_ORG deployments.
+      Covers unauthorized access, firmware tampering, botnet enrollment,
+      or C2 communication from managed IoT endpoints.
+    severity: 3
+    tlp: 2
+    tags: [iot, device, firmware, c2, template]
+    tasks:
+      - title: "Identify compromised device (MAC, IP, device type)"
+      - title: "Isolate device from IoT network segment"
+      - title: "Capture device traffic for analysis (pcap)"
+      - title: "Check for C2 communication patterns via Suricata"
+      - title: "Assess firmware integrity if accessible"
+      - title: "Check other devices on same segment for infection"
+      - title: "Notify device owner/client"
+      - title: "Factory reset or re-flash firmware"
+      - title: "Re-onboard device with hardened config"
+      - title: "Document & update IoT security baseline"
+
+  - title: "Unauthorized Access — OT/Industrial System"
+    description: |
+      Unauthorized access to OT or industrial systems managed by PORTFOLIO_ORG.
+      Covers SCADA, PLC, HMI, or industrial protocol abuse
+      (Modbus, MQTT, CoAP) in PORTFOLIO_ORG client deployments.
+    severity: 3
+    tlp: 3
+    tags: [ot, scada, industrial, unauthorized-access, template]
+    tasks:
+      - title: "Confirm unauthorized access — validate alert"
+      - title: "Identify affected OT asset (PLC/HMI/SCADA)"
+      - title: "Isolate OT asset from IT network (air-gap if needed)"
+      - title: "Preserve logs from OT historian/SCADA"
+      - title: "Assess operational impact (safety/process risk)"
+      - title: "Notify OT operations team immediately"
+      - title: "Identify access vector (IT/OT boundary breach)"
+      - title: "Check for lateral movement within OT segment"
+      - title: "Coordinate with client OT team for remediation"
+      - title: "Review and harden IT/OT boundary controls"
+      - title: "Document & close"
+
+  - title: "Anomalous MQTT/IoT Protocol Traffic"
+    description: |
+      Detection and response for anomalous MQTT, CoAP, or other IoT
+      protocol traffic in PORTFOLIO_ORG managed deployments.
+      Covers unauthorized publishers, topic hijacking, or data poisoning.
+    severity: 2
+    tlp: 2
+    tags: [mqtt, iot, protocol, anomaly, template]
+    tasks:
+      - title: "Validate anomaly — confirm via Suricata/Wazuh alert"
+      - title: "Identify source device and topic/endpoint"
+      - title: "Capture protocol traffic for analysis"
+      - title: "Check for unauthorized publishers or subscribers"
+      - title: "Assess data integrity (poisoned messages?)"
+      - title: "Block unauthorized client at broker level"
+      - title: "Review broker ACLs and authentication config"
+      - title: "Notify affected system owner"
+      - title: "Document & harden broker config"
+
+  # ───────────────────────────────────────────────────────────────
+  # TIER 4 — ADVANCED THREATS
+  # ───────────────────────────────────────────────────────────────
+
+  - title: "Privilege Escalation"
+    description: |
+      Privilege escalation detection and response.
+      Covers sudo abuse, SUID exploitation, token impersonation
+      on PORTFOLIO_ORG Linux servers and Windows endpoints.
+      MITRE ATT&CK: TA0004 Privilege Escalation.
+    severity: 2
+    tlp: 2
+    tags: [privilege-escalation, sudo, wazuh, template]
+    tasks:
+      - title: "Validate Wazuh alert — confirm rule and context"
+      - title: "Identify affected user and host"
+      - title: "Review sudo/auth logs for escalation method"
+      - title: "Check what was done post-escalation"
+      - title: "Assess if persistence was established"
+      - title: "Revoke unauthorized privileges"
+      - title: "Patch or remediate escalation vector"
+      - title: "Document & close"
+
+  - title: "Lateral Movement Detected"
+    description: |
+      Lateral movement investigation workflow.
+      Covers SMB/RDP/SSH pivoting, pass-the-hash, credential reuse
+      across PORTFOLIO_ORG internal network and IoT segments.
+      MITRE ATT&CK: TA0008 Lateral Movement.
+    severity: 3
+    tlp: 2
+    tags: [lateral-movement, pivoting, network, template]
+    tasks:
+      - title: "Identify source host and initial compromise point"
+      - title: "Map all lateral movement hops (timeline)"
+      - title: "Identify credentials used for movement"
+      - title: "Isolate all compromised hosts"
+      - title: "Reset all potentially compromised credentials"
+      - title: "Hunt for additional compromised systems"
+      - title: "Identify final objective (data/persistence/C2)"
+      - title: "Eradicate all footholds"
+      - title: "Document full attack path"
+
+  - title: "Data Exfiltration"
+    description: |
+      Data exfiltration response for PORTFOLIO_ORG.
+      Covers outbound data transfer via HTTP/DNS/FTP/cloud storage.
+      Critical for PORTFOLIO_ORG client data, IoT telemetry, and AI model IP.
+      MITRE ATT&CK: TA0010 Exfiltration.
+    severity: 3
+    tlp: 3
+    tags: [exfiltration, data-loss, dlp, template]
+    tasks:
+      - title: "Confirm exfiltration — validate Suricata/DLP alert"
+      - title: "Identify exfiltration channel (protocol/destination)"
+      - title: "Estimate volume and type of data exfiltrated"
+      - title: "Block exfiltration channel immediately"
+      - title: "Identify source host and user"
+      - title: "Preserve network logs and pcap evidence"
+      - title: "Assess what data was taken (classify sensitivity)"
+      - title: "Notify legal/DPO if personal data involved (GDPR)"
+      - title: "Hunt for additional exfiltration vectors"
+      - title: "Remediate access and harden controls"
+      - title: "Document & notify affected parties if required"
+
+  - title: "Supply Chain / Third-Party Compromise"
+    description: |
+      Supply chain attack response for PORTFOLIO_ORG.
+      Covers compromised IoT firmware, malicious SDKs, backdoored
+      dependencies, or third-party vendor access abuse.
+    severity: 3
+    tlp: 3
+    tags: [supply-chain, third-party, firmware, template]
+    tasks:
+      - title: "Identify affected component (firmware/SDK/vendor)"
+      - title: "Assess blast radius across PORTFOLIO_ORG deployments"
+      - title: "Isolate affected systems pending investigation"
+      - title: "Verify component integrity (hash/signature check)"
+      - title: "Contact vendor/supplier for official advisory"
+      - title: "Check MISP for related threat intelligence"
+      - title: "Hunt for indicators of exploitation"
+      - title: "Replace or patch affected component"
+      - title: "Review and tighten third-party access controls"
+      - title: "Document & update vendor risk assessment"
+
+  - title: "Account Compromise / Credential Theft"
+    description: |
+      Account compromise response for PORTFOLIO_ORG.
+      Covers stolen credentials, MFA bypass, session hijacking
+      for PORTFOLIO_ORG cloud platforms, VPN, and IoT management consoles.
+    severity: 2
+    tlp: 2
+    tags: [account-compromise, credential-theft, identity, template]
+    tasks:
+      - title: "Confirm compromise — validate impossible travel/anomaly"
+      - title: "Immediately disable compromised account"
+      - title: "Revoke all active sessions and tokens"
+      - title: "Force password reset on all related accounts"
+      - title: "Review all actions taken by compromised account"
+      - title: "Identify how credentials were stolen"
+      - title: "Check for persistence (new accounts/API keys added)"
+      - title: "Enable/enforce MFA if not already active"
+      - title: "Notify affected user and management"
+      - title: "Document & close"
+
+  # ───────────────────────────────────────────────────────────────
+  # SPRINT 4 — SOC TEST CASE TEMPLATES
+  # ───────────────────────────────────────────────────────────────
+
+  - title: "TC1 - Brute Force Attack (Initial Access)"
+    description: |
+      Sprint 4 TestCase1: SSH brute force from Kali using Hydra against 192.0.2.30.
+      Validate Wazuh detects auth failure spikes and TheHive case is created.
+      MITRE ATT&CK: T1110 Brute Force.
+    severity: 2
+    tlp: 2
+    tags: [bruteforce, ssh, wazuh, sprint4, template]
+    tasks:
+      - title: "Run Hydra SSH brute force from Kali against 192.0.2.30"
+      - title: "Confirm Wazuh alert (auth failure spike)"
+      - title: "Confirm Suricata brute-force pattern alert"
+      - title: "Verify TheHive case/alert created"
+      - title: "Capture evidence: alerts.json snippet + screenshots"
+      - title: "Document & close"
+
+  - title: "TC2 - Reconnaissance (Network Scanning)"
+    description: |
+      Sprint 4 TestCase2: Network scanning from Kali using Nmap against subnet.
+      Validate Suricata detects port scanning and Wazuh logs anomalies.
+      MITRE ATT&CK: T1046 Network Service Discovery.
+    severity: 2
+    tlp: 2
+    tags: [reconnaissance, nmap, suricata, sprint4, template]
+    tasks:
+      - title: "Run Nmap scan: nmap -sS -sV -T3 -p 22,80,443 192.0.2.0/24"
+      - title: "Confirm Suricata port scan alert in eve.json"
+      - title: "Confirm Wazuh alert ingestion"
+      - title: "Validate SID 1000003 via pcap replay if needed"
+      - title: "Capture evidence: eve.json + alerts.json snippets"
+      - title: "Document & close"
+
+  - title: "TC3 - Malicious Command Execution (Endpoint)"
+    description: |
+      Sprint 4 TestCase3: Suspicious shell commands on Linux endpoint 192.0.2.56.
+      Validate Wazuh detection.
+      MITRE ATT&CK: T1059 Command and Scripting Interpreter.
+    severity: 2
+    tlp: 2
+    tags: [execution, wazuh, endpoint, sprint4, template]
+    tasks:
+      - title: "Run suspicious shell command on 192.0.2.56"
+      - title: "Confirm Wazuh alert (bash/sudo detection)"
+      - title: "Verify alert rule ID and severity (12-15+)"
+      - title: "Capture evidence: alerts.json snippet + screenshot"
+      - title: "Clean up and document"
+
+  - title: "TC4 - Persistence Simulation (Cron/Scheduled Task)"
+    description: |
+      Sprint 4 TestCase4: Attacker persistence via cron job on Linux endpoint.
+      Validate Wazuh detects persistence modification.
+      MITRE ATT&CK: T1053 Scheduled Task/Cron.
+    severity: 2
+    tlp: 2
+    tags: [persistence, cron, wazuh, sprint4, template]
+    tasks:
+      - title: "Add malicious cron job on 192.0.2.56"
+      - title: "Confirm Wazuh persistence-related alert"
+      - title: "Capture evidence: alerts.json snippet + screenshot"
+      - title: "Clean up cron job after detection"
+      - title: "Document & close"
+
+  - title: "TC5 - Data Exfiltration Simulation"
+    description: |
+      Sprint 4 TestCase5: Outbound data exfiltration from endpoint to Kali via netcat.
+      Validate Suricata detects anomalous outbound traffic.
+      MITRE ATT&CK: T1041 Exfiltration Over C2 Channel.
+    severity: 3
+    tlp: 2
+    tags: [exfiltration, suricata, wazuh, sprint4, template]
+    tasks:
+      - title: "Start netcat listener on Kali: nc -l -p 9001"
+      - title: "Send data from endpoint to Kali via netcat"
+      - title: "Confirm Suricata alert for suspicious outbound traffic"
+      - title: "Confirm Wazuh alert ingestion"
+      - title: "Capture evidence: eve.json snippet + screenshot"
+      - title: "Document & close"
+
+  - title: "TC6 - Incident Response + Threat Intelligence"
+    description: |
+      Sprint 4 TestCase6: Full SOC response chain validation.
+      Trigger alert, open TheHive case, run Cortex analyzers (VT/AbuseIPDB/MISP),
+      verify enrichment attached. Validated 2026-06-01 — 5/5 analyzers Success.
+      MITRE ATT&CK: TA0009 Collection.
+    severity: 2
+    tlp: 2
+    tags: [ir, cortex, misp, virustotal, enrichment, sprint4, template]
+    tasks:
+      - title: "Choose high-severity alert from previous test"
+      - title: "Confirm TheHive case auto-created from Wazuh alert"
+      - title: "Run Cortex analyzer: VirusTotal on observable IP"
+      - title: "Run Cortex analyzer: AbuseIPDB on observable IP"
+      - title: "Run Cortex analyzer: MISP correlation on observable IP"
+      - title: "Verify all enrichment results attached to case"
+      - title: "Run validate_enrichment.py — confirm 5/5 Success"
+      - title: "Capture evidence: JSON results + screenshots"
+      - title: "Document analyst workflow complete & close"

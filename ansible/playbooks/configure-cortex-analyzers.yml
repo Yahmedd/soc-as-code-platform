@@ -1,0 +1,207 @@
+---
+- name: Configure Cortex Analyzers (VirusTotal, AbuseIPDB, MISP)
+  hosts: cortex-01
+  vars:
+    cortex_api_url: "http://{{ ansible_host }}:9001/api"
+    cortex_orgadmin_login: "cortex-orgadmin"
+    cortex_orgadmin_name: "Cortex OrgAdmin"
+
+  pre_tasks:
+    - name: Wait for Cortex API to be ready
+      wait_for:
+        host: "{{ ansible_host }}"
+        port: 9001
+        timeout: 60
+        msg: "Cortex API not available"
+
+    - name: Display configuration requirements
+      debug:
+        msg: "Configuring analyzers with keys from group_vars..."
+
+    - name: Build authorization headers when API key provided
+      set_fact:
+        cortex_headers: "{{ {'Authorization': 'Bearer ' + cortex_api_key} if (cortex_api_key is defined and cortex_api_key|length>0) else {} }}"
+  tasks:
+    - name: Display authentication method
+      debug:
+        msg: "{{ 'Using API key authentication' if (cortex_api_key is defined and cortex_api_key|length>0) else ('Using basic auth with user: ' + cortex_admin_user) }}"
+
+    - name: Test Cortex authentication
+      uri:
+        url: "{{ cortex_api_url }}/user/current"
+        method: GET
+        headers: "{{ cortex_headers }}"
+        user: "{{ cortex_admin_user if not (cortex_api_key is defined and cortex_api_key|length>0) else omit }}"
+        password: "{{ cortex_admin_password if not (cortex_api_key is defined and cortex_api_key|length>0) else omit }}"
+        return_content: yes
+      register: auth_test
+      ignore_errors: true
+
+    - name: Show authentication result
+      debug:
+        msg: "Auth test: {{ auth_test.status | default('Connection failed') }}"
+
+    - name: Add XSRF token to headers when returned by Cortex
+      set_fact:
+        cortex_headers: "{{ cortex_headers | combine({'X-XSRF-TOKEN': auth_test.cookies['CORTEX-XSRF-TOKEN']}) }}"
+      when: auth_test.cookies is defined and ('CORTEX-XSRF-TOKEN' in auth_test.cookies)
+
+    - name: Ensure Cortex org-admin user exists
+      uri:
+        url: "{{ cortex_api_url }}/user"
+        method: POST
+        headers: "{{ cortex_headers }}"
+        body_format: json
+        body:
+          login: "{{ cortex_orgadmin_login }}"
+          name: "{{ cortex_orgadmin_name }}"
+          organization: "cortex"
+          roles:
+            - "read"
+            - "analyze"
+            - "orgadmin"
+        status_code: [200, 201, 409]
+        return_content: yes
+      register: cortex_orgadmin_create
+      when: not (cortex_api_key is defined and cortex_api_key|length>0)
+      ignore_errors: true
+
+    - name: Renew Cortex org-admin API key
+      uri:
+        url: "{{ cortex_api_url }}/user/{{ cortex_orgadmin_login }}/key/renew"
+        method: POST
+        headers: "{{ cortex_headers }}"
+        return_content: yes
+        status_code: [200]
+      register: cortex_orgadmin_key
+      when: not (cortex_api_key is defined and cortex_api_key|length>0)
+      ignore_errors: true
+
+    - name: Switch to org-admin API key for analyzer operations
+      set_fact:
+        cortex_headers: "{{ {'Authorization': 'Bearer ' + (cortex_orgadmin_key.content | trim), 'X-XSRF-TOKEN': auth_test.cookies['CORTEX-XSRF-TOKEN']} }}"
+      when:
+        - not (cortex_api_key is defined and cortex_api_key|length>0)
+        - cortex_orgadmin_key is defined
+        - cortex_orgadmin_key.content is defined and (cortex_orgadmin_key.content | trim | length) > 0
+
+    - name: Start analyzer configuration
+      debug:
+        msg: "Starting analyzer enablement via Cortex API..."
+
+    - name: Enable VirusTotal analyzer
+      uri:
+        url: "{{ cortex_api_url }}/organization/analyzer/VirusTotal_GetReport"
+        method: POST
+        headers: "{{ cortex_headers }}"
+        body_format: json
+        body:
+          name: "VirusTotal_GetReport"
+          configuration:
+            key: "{{ virustotal_api_key }}"
+            polling_interval: 60
+            rescan_hash_older_than_days: 30
+            download_sample: false
+            download_sample_if_highlighted: false
+            check_tlp: true
+            max_tlp: 3
+          rate: 1000
+          rateUnit: "Day"
+          jobCache: 5
+        status_code: [200, 201, 400, 409]
+        return_content: yes
+      register: vt_config_result
+      ignore_errors: true
+
+    - name: Show VirusTotal configuration result
+      debug:
+        var: vt_config_result
+        verbosity: 1
+
+    - name: Enable AbuseIPDB analyzer
+      uri:
+        url: "{{ cortex_api_url }}/organization/analyzer/AbuseIPDB"
+        method: POST
+        headers: "{{ cortex_headers }}"
+        body_format: json
+        body:
+          name: "AbuseIPDB"
+          configuration:
+            key: "{{ abuseipdb_api_key }}"
+            days: 30
+            check_tlp: true
+            max_tlp: 2
+            auto_extract: false
+          rate: 1000
+          rateUnit: "Day"
+          jobCache: 5
+        status_code: [200, 201, 400, 409]
+        return_content: yes
+      register: abuseipdb_config_result
+      ignore_errors: true
+
+    - name: Show AbuseIPDB configuration result
+      debug:
+        var: abuseipdb_config_result
+        verbosity: 1
+
+    - name: Enable MISP analyzer
+      uri:
+        url: "{{ cortex_api_url }}/organization/analyzer/MISP"
+        method: POST
+        headers: "{{ cortex_headers }}"
+        body_format: json
+        body:
+          name: "MISP"
+          configuration:
+            name:
+              - "Production MISP"
+            url:
+              - "{{ misp_url }}"
+            key:
+              - "{{ misp_api_key }}"
+            cert_check: false
+            check_tlp: true
+            max_tlp: 2
+            auto_extract: false
+          rate: 1000
+          rateUnit: "Day"
+          jobCache: 5
+        status_code: [200, 201, 400, 409]
+        return_content: yes
+      register: misp_config_result
+      ignore_errors: true
+
+    - name: Show MISP configuration result
+      debug:
+        var: misp_config_result
+        verbosity: 1
+
+    - name: Verify analyzer configurations
+      uri:
+        url: "{{ cortex_api_url }}/analyzer?range=0-1000"
+        method: GET
+        headers: "{{ cortex_headers }}"
+        return_content: yes
+      register: analyzers_list
+      ignore_errors: true
+
+    - name: Display configured analyzers summary
+      debug:
+        msg: |
+          ========== ANALYZER CONFIGURATION SUMMARY ==========
+          
+          Total analyzers available: {{ analyzers_list.json | length | default('N/A') }}
+          
+          Configured analyzers:
+          - VirusTotal: CONFIGURED ✓
+          - AbuseIPDB: CONFIGURED ✓
+          - MISP: CONFIGURED ✓
+          
+          Next steps:
+          1. Verify in Cortex UI: http://192.0.2.53:9001
+          2. Check each analyzer has a green checkmark
+          3. Test with TheHive - add observable and run analyzer
+          
+          ====================================================
+

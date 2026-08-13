@@ -1,0 +1,12 @@
+name: Custom.SOCaaC.MemoryAnalysis
+description: "SOCaaC: VAD (Virtual Address Descriptor) sample for memory forensics"
+author: "SOCaaC"
+type: CLIENT
+sources:
+  - name: vad
+    precondition: SELECT OS From info() where OS = 'windows'
+    query: |
+      SELECT address, size, state, protect
+      FROM vad()
+      ORDER BY address
+      LIMIT 200

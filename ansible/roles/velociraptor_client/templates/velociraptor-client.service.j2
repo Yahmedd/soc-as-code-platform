@@ -1,0 +1,16 @@
+[Unit]
+Description=Velociraptor Client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart={{ velociraptor_client_install_dir }}/velociraptor --config {{ velociraptor_client_config_path }} client
+Restart=always
+RestartSec=10
+User=root
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

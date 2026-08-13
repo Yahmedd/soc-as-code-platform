@@ -1,0 +1,27 @@
+---
+# Task 2: Velociraptor client (endpoint agent) defaults
+
+# We reuse the same Velociraptor version as the server by default.
+velociraptor_version: "0.7.1"
+
+# Which Velociraptor server should endpoints enroll with?
+# By default, point to the first host in the `edr_servers` group.
+velociraptor_server_host: "{{ hostvars[groups['edr_servers'][0]].ansible_host | default(groups['edr_servers'][0]) }}"
+velociraptor_server_frontend_port: "{{ hostvars[groups['edr_servers'][0]].velociraptor_frontend_port | default(443) }}"
+
+# Installation paths (Linux)
+velociraptor_client_install_dir: /opt/velociraptor
+velociraptor_client_config_dir: /etc/velociraptor
+velociraptor_client_log_dir: /var/log/velociraptor
+
+# Config file paths
+velociraptor_client_config_path: "{{ velociraptor_client_config_dir }}/client.config.yaml"
+velociraptor_client_writeback_path: /etc/velociraptor.writeback.yaml
+
+# Service
+velociraptor_client_service_name: velociraptor-client
+
+# Optional labels you can target in hunts later (kept simple)
+velociraptor_client_labels:
+  - endpoint
+  - "{{ ansible_os_family | lower }}"

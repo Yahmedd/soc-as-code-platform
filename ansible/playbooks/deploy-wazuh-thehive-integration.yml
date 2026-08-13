@@ -1,0 +1,154 @@
+---
+# Integrate Wazuh alerts into TheHive.
+#
+# This configures the Wazuh manager to execute a custom integration script for
+# JSON-formatted alerts, which forwards them to TheHive via REST API.
+#
+# Usage:
+#   cd ansible
+#   ANSIBLE_CONFIG=./ansible.cfg \
+#     ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/deploy-wazuh-thehive-integration.yml
+
+- name: Integrate Wazuh alerts into TheHive (Wazuh manager config)
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  vars:
+    wazuh_ossec_conf_path: "/var/ossec/etc/ossec.conf"
+    wazuh_integration_dir: "/var/ossec/integrations"
+    wazuh_thehive_script: "custom-thehive-alert.sh"
+    wazuh_thehive_script_path: "{{ wazuh_integration_dir }}/{{ wazuh_thehive_script }}"
+    wazuh_thehive_config_path: "/var/ossec/etc/custom-thehive-alert.json"
+    wazuh_thehive_alert_level: "{{ wazuh_alert_min_rule_level | default(12) }}"
+
+  tasks:
+    - name: Select TheHive host from inventory
+      ansible.builtin.set_fact:
+        thehive_host: "{{ (groups['case_management'] | default([]) | first) | default('thehive-01') }}"
+
+    - name: Fail if TheHive host not present in inventory
+      ansible.builtin.assert:
+        that:
+          - thehive_host in hostvars
+        fail_msg: >-
+          Could not find a TheHive host in inventory group 'case_management'.
+          Ensure ansible/inventories/production/hosts.yml contains thehive-01 under case_management.
+
+    - name: Set TheHive connection facts (URL/org/key)
+      ansible.builtin.set_fact:
+        wazuh_thehive_url: "{{ hostvars[thehive_host].thehive_base_url | default('') }}"
+        wazuh_thehive_org: "{{ hostvars[thehive_host].thehive_organisation | default('') }}"
+        wazuh_thehive_api_key: "{{ hostvars[thehive_host].thehive_api_key | default('') }}"
+      no_log: true
+
+    - name: Fail if TheHive base URL is missing
+      ansible.builtin.assert:
+        that:
+          - wazuh_thehive_url | length > 0
+        fail_msg: >-
+          thehive_base_url is missing for {{ thehive_host }}.
+          Define it in ansible/inventories/production/group_vars/case_management.yml.
+
+    - name: Fail if TheHive API key is missing
+      ansible.builtin.assert:
+        that:
+          - wazuh_thehive_api_key | length > 0
+        fail_msg: >-
+          thehive_api_key is missing for {{ thehive_host }}.
+          Define it in ansible/inventories/production/group_vars/case_management.yml.
+      no_log: true
+
+    - name: Install dependencies (jq, curl)
+      ansible.builtin.apt:
+        name:
+          - jq
+          - curl
+        state: present
+
+    - name: Ensure Wazuh integration directory exists
+      ansible.builtin.file:
+        path: "{{ wazuh_integration_dir }}"
+        state: directory
+        owner: root
+        group: wazuh
+        mode: '0750'
+
+    - name: Install Wazuh→TheHive forwarding script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/wazuh/{{ wazuh_thehive_script }}"
+        dest: "{{ wazuh_thehive_script_path }}"
+        owner: root
+        group: wazuh
+        mode: '0750'
+
+    - name: Write TheHive forwarding config (URL + API key + org)
+      ansible.builtin.copy:
+        dest: "{{ wazuh_thehive_config_path }}"
+        owner: root
+        group: wazuh
+        mode: '0640'
+        content: |
+          {
+            "thehive_url": "{{ wazuh_thehive_url }}",
+            "api_key": "{{ wazuh_thehive_api_key }}",
+            "organisation": "{{ wazuh_thehive_org }}",
+            "verify_tls": false,
+            "timeout_seconds": 5
+          }
+      no_log: true
+
+    - name: Check ossec.conf exists
+      ansible.builtin.stat:
+        path: "{{ wazuh_ossec_conf_path }}"
+      register: wazuh_ossec_conf
+
+    - name: Fail if ossec.conf not found
+      ansible.builtin.fail:
+        msg: >-
+          Expected Wazuh config at {{ wazuh_ossec_conf_path }}, but it does not exist.
+          If Wazuh is installed in a non-default path, override wazuh_ossec_conf_path.
+      when: not wazuh_ossec_conf.stat.exists
+
+    - name: Add TheHive forwarding integration block to ossec.conf
+      ansible.builtin.blockinfile:
+        path: "{{ wazuh_ossec_conf_path }}"
+        marker: "<!-- {mark} SOCaaC THEHIVE ALERT FORWARDING -->"
+        insertbefore: '^\s*</ossec_config>\s*$'
+        block: |
+          <integration>
+            <name>{{ wazuh_thehive_script }}</name>
+            <hook_url></hook_url>
+            <level>{{ wazuh_thehive_alert_level }}</level>
+            <alert_format>json</alert_format>
+          </integration>
+      notify: Restart Wazuh manager
+
+    - name: Validate TheHive API reachable from Wazuh
+      ansible.builtin.uri:
+        url: "{{ wazuh_thehive_url }}/api/status"
+        method: GET
+        validate_certs: false
+      register: thehive_status_from_wazuh
+
+    - name: Smoke test | send one sample alert to TheHive via integration script
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ts=$(date +%s)
+        payload=$(jq -c -n --arg id "wazuh-smoketest-${ts}" '{
+          id: $id,
+          rule: {level: 12, description: "SOCaaC Wazuh to TheHive smoke test"},
+          agent: {id: "000", name: "wazuh-aio"},
+          full_log: "Smoke test event"
+        }')
+        echo "$payload" | "{{ wazuh_thehive_script_path }}"
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+  handlers:
+    - name: Restart Wazuh manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted

@@ -1,0 +1,21 @@
+---
+# Grafana provisioning defaults (no secrets here)
+
+grafana_provision_wazuh_datasource: true
+
+grafana_dashboards_dir: /var/lib/grafana/dashboards
+
+grafana_wazuh_datasource_name: "Wazuh-Elasticsearch"
+grafana_wazuh_datasource_uid: "wazuh-es"
+
+# Wazuh Indexer (OpenSearch) endpoint
+# In Wazuh AIO, the indexer is typically local to the same node.
+wazuh_indexer_url: "https://127.0.0.1:9200"
+wazuh_indexer_username: "admin"
+
+# Do NOT set wazuh_indexer_password here; load via .secrets/grafana.yml or -e.
+
+# Index settings used by Grafana Elasticsearch datasource
+wazuh_indexer_index_pattern: "wazuh-alerts-*"
+wazuh_indexer_time_field: "@timestamp"
+wazuh_indexer_tls_skip_verify: true

@@ -1,0 +1,468 @@
+---
+# Validate Wazuh Alert -> TheHive Alert -> Case promotion workflow.
+#
+# This playbook:
+#  1) Generates a unique test alert and forwards it to TheHive using the Wazuh integration script
+#  2) Verifies the alert is present in TheHive (org context)
+#  3) Promotes the alert to a case via TheHive API
+#
+# Usage:
+#   cd ansible
+#   ANSIBLE_CONFIG=./ansible.cfg \
+#     ansible-playbook -i inventories/production/hosts.yml \
+#     playbooks/validate-alert-to-case-workflow.yml
+
+- name: Generate workflow test ID
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set workflow test ID
+      ansible.builtin.set_fact:
+        workflow_test_id: "{{ lookup('pipe', 'date +%s') }}"
+      changed_when: false
+
+    - name: Set workflow marker (used to find the alert)
+      ansible.builtin.set_fact:
+        workflow_marker: "SOCaaC_WAZUH_PIPELINE_TEST:{{ workflow_test_id }}"
+      changed_when: false
+
+- name: Send test alert from Wazuh to TheHive
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  vars:
+    wazuh_alerts_json: "/var/ossec/logs/alerts/alerts.json"
+    wazuh_ossec_conf_path: "/var/ossec/etc/ossec.conf"
+    wazuh_thehive_script: "custom-thehive-alert.sh"
+    wazuh_thehive_forward_level_for_test: 0
+    wazuh_thehive_forwarder_response: "/tmp/thehive_alert_create_body.json"
+
+  tasks:
+    - name: Temporarily lower Wazuh→TheHive forwarder threshold for validation
+      ansible.builtin.blockinfile:
+        path: "{{ wazuh_ossec_conf_path }}"
+        marker: "<!-- {mark} SOCaaC THEHIVE ALERT FORWARDING -->"
+        insertbefore: '^\s*</ossec_config>\s*$'
+        block: |
+          <integration>
+            <name>{{ wazuh_thehive_script }}</name>
+            <hook_url></hook_url>
+            <level>{{ wazuh_thehive_forward_level_for_test }}</level>
+            <alert_format>json</alert_format>
+          </integration>
+      notify: Restart Wazuh manager
+
+    - name: Restart Wazuh manager now (apply forwarding level)
+      ansible.builtin.meta: flush_handlers
+
+    - name: Clear previous TheHive forwarder response file (avoid stale match)
+      ansible.builtin.file:
+        path: "{{ wazuh_thehive_forwarder_response }}"
+        state: absent
+
+    - name: Emit a real Wazuh-triggering log line (level>=12 local rule)
+      ansible.builtin.command: >-
+        bash -lc "logger -p auth.notice '{{ hostvars['localhost'].workflow_marker }}'"
+      changed_when: true
+
+    - name: Wait until marker appears in alerts.json
+      ansible.builtin.shell: |
+        set -euo pipefail
+        marker="{{ hostvars['localhost'].workflow_marker }}"
+        for i in $(seq 1 60); do
+          if [ -s "{{ wazuh_alerts_json }}" ] && tail -n 4000 "{{ wazuh_alerts_json }}" | grep -F "$marker" >/dev/null; then
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Marker not found in alerts.json after waiting: $marker" >&2
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Extract workflow alert id from alerts.json (used as TheHive sourceRef)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        marker="{{ hostvars['localhost'].workflow_marker }}"
+        line=$(tail -n 8000 "{{ wazuh_alerts_json }}" | grep -F "$marker" | tail -n 1)
+        if [ -z "$line" ]; then
+          echo "No matching alert line found for marker=$marker" >&2
+          exit 1
+        fi
+        echo "$line" | jq -r '.id // empty'
+      args:
+        executable: /bin/bash
+      register: workflow_wazuh_alert_id
+      changed_when: false
+
+    - name: Store workflow sourceRef on localhost
+      ansible.builtin.set_fact:
+        workflow_source_ref: "{{ workflow_wazuh_alert_id.stdout | trim }}"
+      delegate_to: localhost
+      delegate_facts: true
+      changed_when: false
+
+    - name: Fail if workflow sourceRef could not be determined
+      ansible.builtin.assert:
+        that:
+          - (hostvars['localhost'].workflow_source_ref | default('') | length) > 0
+        fail_msg: "Could not determine Wazuh alert id (sourceRef) for workflow marker"
+
+    - name: Wait for forwarder response to reference our sourceRef (means alert created)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        source_ref="{{ hostvars['localhost'].workflow_source_ref }}"
+        for i in $(seq 1 90); do
+          if [ -s "{{ wazuh_thehive_forwarder_response }}" ] && grep -F "\"sourceRef\":\"${source_ref}\"" "{{ wazuh_thehive_forwarder_response }}" >/dev/null; then
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Forwarder response did not appear for sourceRef=${source_ref} (file={{ wazuh_thehive_forwarder_response }})" >&2
+        if [ -f "{{ wazuh_thehive_forwarder_response }}" ]; then
+          echo "--- current response body ---" >&2
+          head -c 2000 "{{ wazuh_thehive_forwarder_response }}" >&2 || true
+          echo >&2
+        fi
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Extract created TheHive alert id from forwarder response
+      ansible.builtin.shell: |
+        set -euo pipefail
+        jq -r '._id // .id // empty' "{{ wazuh_thehive_forwarder_response }}"
+      args:
+        executable: /bin/bash
+      register: workflow_thehive_alert_id
+      changed_when: false
+
+    - name: Store created TheHive alert id on localhost
+      ansible.builtin.set_fact:
+        workflow_thehive_alert_id: "{{ workflow_thehive_alert_id.stdout | trim }}"
+      delegate_to: localhost
+      delegate_facts: true
+      changed_when: false
+
+    - name: Fail if TheHive alert id could not be extracted
+      ansible.builtin.assert:
+        that:
+          - (hostvars['localhost'].workflow_thehive_alert_id | default('') | length) > 0
+        fail_msg: "Forwarder response matched sourceRef, but did not contain an alert id (_id/id)"
+
+  handlers:
+    - name: Restart Wazuh manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted
+
+- name: Promote TheHive alert to case
+  hosts: case_management
+  gather_facts: false
+  become: true
+
+  vars:
+    thehive_workflow_marker: "{{ hostvars['localhost'].workflow_marker }}"
+    thehive_workflow_source_ref: "{{ hostvars['localhost'].workflow_source_ref | default('') }}"
+    thehive_workflow_alert_id_from_forwarder: "{{ hostvars['localhost'].workflow_thehive_alert_id | default('') }}"
+
+  tasks:
+    - name: Promote workflow alert to case (with temp key cleanup)
+      block:
+        - name: Write TheHive API key to a temporary file (for curl)
+          ansible.builtin.copy:
+            dest: /tmp/.thehive_api_key
+            mode: '0600'
+            content: "{{ thehive_api_key }}"
+          changed_when: false
+          no_log: true
+
+        - name: Determine org header args
+          ansible.builtin.set_fact:
+            thehive_org: "{{ thehive_organisation | default('') }}"
+          changed_when: false
+
+        - name: Use workflow alert id captured from forwarder (if available)
+          ansible.builtin.set_fact:
+            thehive_workflow_alert_id: "{{ thehive_workflow_alert_id_from_forwarder }}"
+          changed_when: false
+
+        - name: Skip alert lookup when id is known
+          ansible.builtin.debug:
+            msg: "Using TheHive alert id from forwarder response: {{ thehive_workflow_alert_id }}"
+          when: thehive_workflow_alert_id | length > 0
+          changed_when: false
+
+        - name: Fetch alerts from TheHive (try /api/v1/alert, fallback /api/alert)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            key="$(cat /tmp/.thehive_api_key)"
+            org="{{ thehive_org }}"
+            org_args=()
+            if [ -n "$org" ]; then
+              org_args+=( -H "X-Organisation: ${org}" )
+            fi
+
+            for path in "/api/v1/alert" "/api/alert"; do
+              http_code=$(curl -sS -o /tmp/thehive_alerts.json -w "%{http_code}" \
+                "${org_args[@]}" \
+                -H "Authorization: Bearer ${key}" \
+                -H "Accept: application/json" \
+                -H "Range: 0-999" \
+                "{{ thehive_base_url }}${path}" || true)
+
+              if [ "$http_code" = "200" ]; then
+                echo "$path" > /tmp/thehive_alerts_endpoint.txt
+                exit 0
+              fi
+
+              if [ "$http_code" = "404" ]; then
+                continue
+              fi
+
+              echo "Alert list failed (HTTP ${http_code}) for ${path}" >&2
+              cat /tmp/thehive_alerts.json >&2 || true
+              exit 1
+            done
+
+            echo "No working alert list endpoint found" >&2
+            exit 1
+          args:
+            executable: /bin/bash
+          register: thehive_alerts_fetch
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Wait until workflow marker alert appears in TheHive
+          ansible.builtin.shell: |
+            set -euo pipefail
+            key="$(cat /tmp/.thehive_api_key)"
+            org="{{ thehive_org }}"
+            marker="{{ thehive_workflow_marker }}"
+            source_ref="{{ thehive_workflow_source_ref }}"
+            path="$(cat /tmp/thehive_alerts_endpoint.txt)"
+
+            org_args=()
+            if [ -n "$org" ]; then
+              org_args+=( -H "X-Organisation: ${org}" )
+            fi
+
+            for i in $(seq 1 60); do
+              http_code=$(curl -sS -o /tmp/thehive_alerts.json -w "%{http_code}" \
+                "${org_args[@]}" \
+                -H "Authorization: Bearer ${key}" \
+                -H "Accept: application/json" \
+                -H "Range: 0-999" \
+                "{{ thehive_base_url }}${path}" || true)
+
+              if [ "$http_code" != "200" ]; then
+                echo "Alert list failed while waiting (HTTP ${http_code}) for ${path}" >&2
+                cat /tmp/thehive_alerts.json >&2 || true
+                exit 1
+              fi
+
+              if [ -n "$source_ref" ] && grep -F "\"sourceRef\":\"${source_ref}\"" /tmp/thehive_alerts.json >/dev/null; then
+                exit 0
+              fi
+
+              if grep -F "$marker" /tmp/thehive_alerts.json >/dev/null; then
+                exit 0
+              fi
+
+              sleep 1
+            done
+
+            echo "Workflow marker not found in TheHive alerts after waiting: ${marker}" >&2
+            exit 1
+          args:
+            executable: /bin/bash
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Parse fetched alerts JSON
+          ansible.builtin.slurp:
+            src: /tmp/thehive_alerts.json
+          register: thehive_alerts_slurp
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Extract alert list as array
+          ansible.builtin.set_fact:
+            thehive_alerts_array: "{{ (thehive_alerts_slurp.content | b64decode | from_json) }}"
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Find workflow test alert
+          ansible.builtin.set_fact:
+            thehive_workflow_alert: >-
+              {{ ((thehive_alerts_array
+                    | selectattr('sourceRef', 'equalto', thehive_workflow_source_ref)
+                    | list)
+                  + (thehive_alerts_array
+                    | selectattr('description', 'search', thehive_workflow_marker)
+                    | list))
+                 | first | default({}) }}
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Fail if workflow alert not found
+          ansible.builtin.fail:
+            msg: >-
+              Could not find TheHive alert containing marker={{ thehive_workflow_marker }}.
+              Ensure the previous play succeeded and check TheHive Alerts UI in org {{ thehive_org }}.
+          when:
+            - thehive_workflow_alert_id | length == 0
+            - (thehive_workflow_alert | default({}) | length) == 0
+
+        - name: Determine alert id field
+          ansible.builtin.set_fact:
+            thehive_workflow_alert_id: >-
+              {{ thehive_workflow_alert._id
+                 | default(thehive_workflow_alert.id)
+                 | default('') }}
+          changed_when: false
+          when: thehive_workflow_alert_id | length == 0
+
+        - name: Fail if alert id could not be determined
+          ansible.builtin.assert:
+            that:
+              - thehive_workflow_alert_id | length > 0
+            fail_msg: >-
+              Could not determine alert id from TheHive alert object.
+              Available keys: {{ (thehive_workflow_alert | default({})).keys() | list }}
+
+        - name: Promote alert to case (try common endpoints)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            key="$(cat /tmp/.thehive_api_key)"
+            org="{{ thehive_org }}"
+            org_args=()
+            if [ -n "$org" ]; then
+              org_args+=( -H "X-Organisation: ${org}" )
+            fi
+
+            alert_id="{{ thehive_workflow_alert_id }}"
+
+            paths=(
+              "/api/v1/alert/${alert_id}/case"
+              "/api/alert/${alert_id}/case"
+              "/api/v1/alert/${alert_id}/createCase"
+              "/api/alert/${alert_id}/createCase"
+            )
+
+            for path in "${paths[@]}"; do
+              http_code=$(curl -sS -o /tmp/thehive_promote_body.json -w "%{http_code}" \
+                -X POST \
+                "${org_args[@]}" \
+                -H "Authorization: Bearer ${key}" \
+                -H "Accept: application/json" \
+                -H "Content-Type: application/json" \
+                --data '{}' \
+                "{{ thehive_base_url }}${path}" || true)
+
+              if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
+                echo "$path" > /tmp/thehive_promote_endpoint.txt
+                exit 0
+              fi
+
+              if [ "$http_code" = "404" ]; then
+                continue
+              fi
+
+              echo "Promote failed (HTTP ${http_code}) for ${path}" >&2
+              cat /tmp/thehive_promote_body.json >&2 || true
+              exit 1
+            done
+
+            echo "No working promote endpoint found" >&2
+            exit 1
+          args:
+            executable: /bin/bash
+          register: thehive_promote
+          changed_when: false
+
+        - name: Read promote endpoint used
+          ansible.builtin.slurp:
+            src: /tmp/thehive_promote_endpoint.txt
+          register: thehive_promote_endpoint_slurp
+          changed_when: false
+
+        - name: Read promote response body
+          ansible.builtin.slurp:
+            src: /tmp/thehive_promote_body.json
+          register: thehive_promote_body_slurp
+          changed_when: false
+
+        - name: Parse promote response
+          ansible.builtin.set_fact:
+            thehive_promote_endpoint: "{{ (thehive_promote_endpoint_slurp.content | b64decode | trim) }}"
+            thehive_promote_body: "{{ (thehive_promote_body_slurp.content | b64decode | from_json) }}"
+          changed_when: false
+
+        - name: Extract created case id
+          ansible.builtin.set_fact:
+            thehive_created_case_id: >-
+              {{ thehive_promote_body._id
+                 | default(thehive_promote_body.id)
+                 | default(thehive_promote_body.caseId)
+                 | default('') }}
+          changed_when: false
+
+        - name: Show promotion result
+          ansible.builtin.debug:
+            msg: "Promoted workflow marker={{ thehive_workflow_marker }} via {{ thehive_promote_endpoint }} -> case_id={{ thehive_created_case_id }}"
+          changed_when: false
+
+        - name: Fail if case id could not be extracted
+          ansible.builtin.assert:
+            that:
+              - thehive_created_case_id | length > 0
+            fail_msg: >-
+              Alert promotion succeeded, but could not extract a case id from response.
+              Response keys: {{ thehive_promote_body.keys() | list }}
+
+        - name: Verify created case exists (try /api/case, fallback /api/v1/case)
+          ansible.builtin.shell: |
+            set -euo pipefail
+            key="$(cat /tmp/.thehive_api_key)"
+            org="{{ thehive_org }}"
+            org_args=()
+            if [ -n "$org" ]; then
+              org_args+=( -H "X-Organisation: ${org}" )
+            fi
+            case_id="{{ thehive_created_case_id }}"
+
+            for path in "/api/case/${case_id}" "/api/v1/case/${case_id}"; do
+              http_code=$(curl -sS -o /tmp/thehive_case_verify.json -w "%{http_code}" \
+                "${org_args[@]}" \
+                -H "Authorization: Bearer ${key}" \
+                -H "Accept: application/json" \
+                "{{ thehive_base_url }}${path}" || true)
+
+              if [ "$http_code" = "200" ]; then
+                exit 0
+              fi
+
+              if [ "$http_code" = "404" ]; then
+                continue
+              fi
+
+              echo "Case verify failed (HTTP ${http_code}) for ${path}" >&2
+              cat /tmp/thehive_case_verify.json >&2 || true
+              exit 1
+            done
+
+            echo "Could not verify case exists via API" >&2
+            exit 1
+          args:
+            executable: /bin/bash
+          changed_when: false
+      always:
+        - name: Remove temporary API key file
+          ansible.builtin.file:
+            path: /tmp/.thehive_api_key
+            state: absent
+          changed_when: false

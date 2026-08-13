@@ -1,0 +1,177 @@
+######################################################
+# Proxmox Connection Settings
+######################################################
+
+# Proxmox API URL (include port 8006)
+pm_api_url = "https://192.0.2.10:8006/api2/json"
+
+# API Token ID (format: user@realm!tokenid)
+pm_api_token_id = "root@pam!terraform"
+
+# API Token Secret (generated when creating token)
+pm_api_token_secret = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# Skip TLS verification (set to true for self-signed certs)
+pm_tls_insecure = true
+
+# Target Proxmox node name
+pm_node = "pve"
+
+# Storage pool for VM disks
+pm_storage = "local-lvm"
+
+######################################################
+# Template Configuration
+######################################################
+
+# Ubuntu 22.04 template name (must exist in Proxmox)
+template_ubuntu_22 = "ubuntu-22.04-template"
+
+# Ubuntu 24.04 template name (for MISP only)
+template_ubuntu_24 = "ubuntu-24.04-template"
+
+######################################################
+# Network Configuration
+######################################################
+
+# Network bridge (usually vmbr0)
+vm_bridge = "vmbr0"
+
+# VLAN tag (-1 for no VLAN, or your VLAN ID like 10)
+vm_vlan_tag = -1
+
+# Default gateway for all VMs
+vm_gateway = "192.0.2.1"
+
+# DNS servers (space-separated)
+vm_dns_servers = "8.8.8.8 8.8.4.4"
+
+# DNS search domain
+vm_search_domain = "portfolio.local"
+
+######################################################
+# VM Naming and User
+######################################################
+
+# Prefix for VM names (creates: prefix-suricata-01, etc.)
+vm_name_prefix = "soc"
+
+# Default user for VMs (created via cloud-init)
+vm_user = "ubuntu"
+
+# SSH public key to inject into VMs
+# Replace with your actual public key!
+# Get it with: cat ~/.ssh/socaac_ed25519.pub
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyReplaceMeWithYourActualPublicKey socaac-vms"
+
+######################################################
+# VM Resource Customization (Optional)
+# CONSOLIDATED ARCHITECTURE (5 VMs for 40 employees)
+######################################################
+
+# Uncomment and modify if you need different resources than defaults
+
+## Suricata IDS (40 employees)
+# suricata_vmid = 100
+# suricata_ip = "192.0.2.10"
+# suricata_cores = 4
+# suricata_memory = 8192
+# suricata_disk_size = "100G"
+
+## Velociraptor EDR (40 agents)
+# velociraptor_vmid = 101
+# velociraptor_ip = "192.0.2.50"
+# velociraptor_cores = 4
+# velociraptor_memory = 8192
+# velociraptor_disk_size = "200G"
+
+## Wazuh All-in-One (Manager + Indexer + Dashboard + Grafana, 40-50 agents)
+# wazuh_aio_vmid = 102
+# wazuh_aio_ip = "192.0.2.70"
+# wazuh_aio_cores = 8
+# wazuh_aio_memory = 16384  # 16 GB
+# wazuh_aio_disk_size = "150G"
+
+## TheHive + Cortex Combined (Case Management + Analyzers)
+# thehive_cortex_vmid = 103
+# thehive_cortex_ip = "192.0.2.30"
+# thehive_cortex_cores = 6
+# thehive_cortex_memory = 12288  # 12 GB
+# thehive_cortex_disk_size = "150G"
+
+## MISP Threat Intelligence
+# misp_vmid = 104
+# misp_ip = "192.0.2.80"
+# misp_cores = 4
+# misp_memory = 8192
+# misp_disk_size = "100G"
+
+######################################################
+# Example Configurations for Different Scenarios
+######################################################
+
+## Lab Environment (Minimal Resources for Testing)
+# Reduce resources for non-production testing
+# suricata_cores = 2
+# suricata_memory = 4096
+# velociraptor_cores = 2
+# velociraptor_memory = 4096
+# velociraptor_disk_size = "100G"
+# wazuh_aio_cores = 4
+# wazuh_aio_memory = 8192
+# wazuh_aio_disk_size = "100G"
+# thehive_cortex_cores = 4
+# thehive_cortex_memory = 8192
+# thehive_cortex_disk_size = "100G"
+# misp_cores = 2
+# misp_memory = 4096
+# misp_disk_size = "50G"
+# Total: 14 cores, 29 GB RAM, 450 GB disk
+
+## Production Environment (100+ employees)
+# Scale up for larger deployments
+# suricata_cores = 6
+# suricata_memory = 12288
+# velociraptor_cores = 6
+# velociraptor_memory = 12288
+# velociraptor_disk_size = "500G"
+# wazuh_aio_cores = 12
+# wazuh_aio_memory = 24576  # 24 GB
+# wazuh_aio_disk_size = "300G"
+# thehive_cortex_cores = 8
+# thehive_cortex_memory = 16384
+# thehive_cortex_disk_size = "200G"
+# misp_cores = 6
+# misp_memory = 12288
+# misp_disk_size = "200G"
+# Total: 38 cores, 77 GB RAM, 1400 GB disk
+
+## Distributed Architecture (>100 employees)
+# For larger deployments, consider separating:
+# - Wazuh components (Manager, Indexer x3, Dashboard)
+# - TheHive and Cortex (separate VMs)
+# - Add load balancers and redundancy
+# See: terraform/proxmox-distributed/ (if available)
+
+######################################################
+# Notes
+######################################################
+
+# 1. Required: Replace pm_api_token_secret with your actual token
+# 2. Required: Replace ssh_public_key with your actual public key
+# 3. Required: Verify pm_api_url matches your Proxmox IP
+# 4. Optional: Adjust VM IPs if 192.0.2.0/24 conflicts with your network
+# 5. Optional: Enable VLAN tagging by setting vm_vlan_tag to your VLAN ID
+# 6. Optional: Adjust resources per VM based on your hardware capacity
+
+# Total default resources (CONSOLIDATED ARCHITECTURE):
+# - Total VMs: 5 (vs. 9 in distributed architecture)
+# - CPU Cores: 26 (vs. 32 in distributed)
+# - RAM: 52 GB (vs. 64 GB in distributed)
+# - Disk: 700 GB (vs. 850 GB in distributed)
+
+# Architecture choice:
+# - Consolidated (default): Optimized for 40-100 endpoints
+# - Distributed (manual): Required for >100 endpoints, HA, or performance isolation
+
+# Ensure your Proxmox host has sufficient resources before deploying!

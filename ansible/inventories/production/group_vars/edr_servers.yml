@@ -1,0 +1,30 @@
+# Velociraptor Configuration
+velociraptor_version: "0.7.1"
+velociraptor_frontend_hostname: "192.0.2.51"
+velociraptor_gui_port: 8889
+velociraptor_frontend_port: 443
+
+# Network binding (set GUI to 127.0.0.1 if you only want SSH-tunnel access)
+velociraptor_frontend_bind_address: "0.0.0.0"
+velociraptor_gui_bind_address: "127.0.0.1"
+
+# Config/user management behavior
+velociraptor_regenerate_config: false
+velociraptor_reset_admin_password: false
+
+# Admin user
+velociraptor_admin_user: "admin@portfolio.local"
+velociraptor_admin_password: "<VELOCIRAPTOR_ADMIN_PASSWORD>"
+# NOTE: We do not template password hashes into YAML (can break parsing).
+# The role uses `velociraptor user add` to create the admin user safely.
+velociraptor_admin_password_hash: ""  # deprecated
+
+# Data storage
+velociraptor_datastore_path: "/opt/velociraptor/datastore"
+velociraptor_logs_path: "/opt/velociraptor/logs"
+
+# TheHive integration
+velociraptor_thehive_enabled: true
+velociraptor_thehive_url: "http://192.0.2.53:9000"
+velociraptor_thehive_api_key: "<THEHIVE_API_KEY>"
+velociraptor_thehive_org: "PORTFOLIO_ORG"

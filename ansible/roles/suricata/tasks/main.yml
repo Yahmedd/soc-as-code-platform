@@ -1,0 +1,170 @@
+---
+# Suricata IDS - Simple installation
+
+- name: Ensure Suricata rules directory exists
+  file:
+    path: /etc/suricata/rules
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  become: yes
+
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install Suricata
+  apt:
+    name: suricata
+    state: present
+  become: yes
+
+- name: Ensure logrotate is installed
+  apt:
+    name: logrotate
+    state: present
+  become: yes
+
+- name: Gather service facts
+  service_facts:
+  become: yes
+
+- name: Determine Suricata service name
+  set_fact:
+    suricata_service_name: >-
+      {{
+        'suricata' if (ansible_facts.services['suricata.service'] is defined)
+        else 'suricata'
+      }}
+
+- name: Deploy Suricata configuration
+  template:
+    src: suricata.yaml.j2
+    dest: /etc/suricata/suricata.yaml
+    owner: root
+    group: root
+    mode: '0644'
+    force: yes
+  become: yes
+  notify: Restart suricata
+
+- name: Start Suricata service
+  systemd:
+    name: "{{ suricata_service_name }}"
+    state: started
+    enabled: yes
+  become: yes
+
+- name: Ensure Suricata disable.conf exists (disable unsupported protocol rules)
+  copy:
+    dest: /etc/suricata/disable.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Suricata 6.0.4 (Ubuntu package) may not have rule protocol keywords enabled
+      # for these, causing `suricata -T` to fail during `suricata-update`.
+      2270000
+      2270001
+      2270002
+      2270003
+      2270004
+      2250001
+      2250002
+      2250003
+      2250004
+      2250005
+      2250006
+      2250007
+      2250008
+      2250009
+  become: yes
+
+- name: Update Suricata rules
+  command: suricata-update --disable-conf /etc/suricata/disable.conf
+  become: yes
+  register: rule_update
+  changed_when: "'Updated' in rule_update.stdout"
+
+- name: Ensure custom rules directory exists
+  file:
+    path: /etc/suricata/rules/custom
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  become: yes
+
+- name: Deploy custom Suricata rules
+  template:
+    src: custom.rules.j2
+    dest: /etc/suricata/rules/custom/custom.rules
+    owner: root
+    group: root
+    mode: '0644'
+    force: yes
+    backup: no
+  become: yes
+  notify: Restart suricata
+
+- name: Deploy Suricata threshold/suppress configuration
+  template:
+    src: threshold.config.j2
+    dest: /etc/suricata/threshold.config
+    owner: root
+    group: root
+    mode: '0644'
+  become: yes
+  notify: Restart suricata
+
+- name: Configure Wazuh to read Suricata logs
+  blockinfile:
+    path: /var/ossec/etc/ossec.conf
+    marker: "<!-- {mark} ANSIBLE MANAGED - SURICATA -->"
+    insertbefore: "</ossec_config>"
+    block: |
+      <localfile>
+        <log_format>json</log_format>
+        <location>/var/log/suricata/eve.json</location>
+      </localfile>
+  become: yes
+  notify: restart wazuh agent
+
+- name: Set permissions on Suricata log directory
+  file:
+    path: /var/log/suricata
+    state: directory
+    mode: '0755'
+    recurse: yes
+  become: yes
+
+- name: Deploy logrotate config for Suricata logs
+  copy:
+    dest: /etc/logrotate.d/suricata
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      /var/log/suricata/*.log /var/log/suricata/*.json {
+          daily
+          rotate 14
+          compress
+          delaycompress
+          missingok
+          notifempty
+          copytruncate
+          create 0640 root adm
+      }
+  become: yes
+
+- name: Verify custom.rules file exists and show first lines
+  command: head -20 /etc/suricata/rules/custom/custom.rules
+  register: custom_rules_head
+  ignore_errors: yes
+  become: yes
+
+- name: Show custom.rules file content (first 20 lines)
+  debug:
+    var: custom_rules_head.stdout_lines

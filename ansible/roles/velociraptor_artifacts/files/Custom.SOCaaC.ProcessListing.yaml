@@ -1,0 +1,10 @@
+name: Custom.SOCaaC.ProcessListing
+description: "SOCaaC: Process listing (PID, name, command line)"
+author: "SOCaaC"
+type: CLIENT
+sources:
+  - name: pslist
+    query: |
+      SELECT pid, name, command_line
+      FROM pslist()
+      ORDER BY pid

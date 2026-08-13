@@ -1,0 +1,37 @@
+# TheHive Configuration - Managed by Ansible
+
+# Secret key
+# For DEB/RPM installs, a strong secret key is generated in /etc/thehive/secret.conf.
+include "secret.conf"
+
+# Service configuration
+application.baseUrl = "{{ thehive_base_url }}"
+play.http.context = "{{ thehive_http_context }}"
+
+# Database Configuration
+db.janusgraph {
+  storage {
+    backend = cql
+    hostname = ["{{ cassandra_listen_address }}"]
+    cql {
+      cluster-name = "{{ cassandra_cluster_name }}"
+      keyspace = "{{ thehive_db_name }}"
+    }
+  }
+
+  index.search {
+    backend = elasticsearch
+    hostname = ["{{ elasticsearch_listen_address }}"]
+    index-name = "{{ thehive_index_name }}"
+  }
+}
+
+# HTTP Server
+http.address = "0.0.0.0"
+http.port = 9000
+
+# Storage
+storage {
+  provider = localfs
+  localfs.location = "{{ thehive_files_location }}"
+}

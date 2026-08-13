@@ -1,0 +1,215 @@
+---
+# TASK 4: Integrate Velociraptor with TheHive
+# Enable forensic investigation linking and case integration
+- name: "TASK 4: Integrate Velociraptor with TheHive"
+  hosts: edr_servers
+  gather_facts: false
+
+  become: false
+
+  vars:
+    thehive_url: "{{ velociraptor_thehive_url | default('') }}"
+    thehive_api_key: "{{ velociraptor_thehive_api_key | default('') }}"
+    thehive_org: "{{ velociraptor_thehive_org | default('') }}"
+    velociraptor_api_url: "http://{{ velociraptor_frontend_hostname | default(ansible_host) }}:8000"
+    task4_test_case_title: "[TASK4] Velociraptor Forensics Integration Test - {{ now(utc=True, fmt='%Y%m%d_%H%M%S') }}"
+
+  pre_tasks:
+    - name: "Task 4: Assert TheHive integration is enabled"
+      ansible.builtin.assert:
+        that:
+          - velociraptor_thehive_enabled | default(false) | bool
+        fail_msg: "velociraptor_thehive_enabled is false. Enable it in group_vars/edr_servers.yml to run Task 4."
+
+    - name: "Task 4: Validate required TheHive settings"
+      ansible.builtin.assert:
+        that:
+          - thehive_url | length > 0
+          - thehive_api_key | length > 0
+          - thehive_org | length > 0
+        fail_msg: "Missing one of: velociraptor_thehive_url / velociraptor_thehive_api_key / velociraptor_thehive_org"
+      no_log: true
+
+    - name: "Task 4: Pre-flight check"
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 4: THEHIVE INTEGRATION               ║
+          ║  TheHive: {{ thehive_url }}
+          ║  Velociraptor API: {{ velociraptor_api_url }}
+          ║  Org: {{ thehive_org }}
+          ║  Integration: Case-linked investigations
+          ╚════════════════════════════════════════════╝
+
+  tasks:
+    - name: "Task 4: Test TheHive status endpoint (fast pre-check)"
+      ansible.builtin.uri:
+        url: "{{ thehive_url }}/api/status"
+        method: GET
+        status_code: 200
+        timeout: 10
+      register: thehive_status
+      retries: 3
+      delay: 2
+      until: thehive_status.status == 200
+
+    - name: "Task 4: Test TheHive API connectivity"
+      uri:
+        url: "{{ thehive_url }}/api/user/current"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ thehive_api_key }}"
+          X-Organisation: "{{ thehive_org }}"
+        status_code: 200
+        timeout: 20
+      register: thehive_auth
+      retries: 3
+      delay: 5
+      until: thehive_auth.status == 200
+      no_log: true
+
+    - name: "Task 4: Create a TheHive case for forensic workflow (integration smoke test)"
+      uri:
+        url: "{{ thehive_url }}/api/v1/case"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ thehive_api_key }}"
+          X-Organisation: "{{ thehive_org }}"
+          Content-Type: "application/json"
+        body_format: json
+        timeout: 30
+        body:
+          title: "{{ task4_test_case_title }}"
+          description: |
+            Task 4 integration smoke test case.
+
+            Velociraptor API: {{ velociraptor_api_url }}
+            Custom artifacts prefix: Custom.SOCaaC.*
+          severity: 2
+          tlp: 2
+          tags:
+            - "forensics"
+            - "velociraptor"
+            - "endpoint-investigation"
+          customFields: []
+        status_code: [200, 201]
+      register: forensics_case
+      no_log: true
+
+    - name: "Task 4: Create Velociraptor API integration document"
+      copy:
+        content: |
+          VELOCIRAPTOR - THEHIVE INTEGRATION - TASK 4
+          ===========================================
+          
+          Integration Points:
+          
+          1. FORENSIC INVESTIGATION WORKFLOW
+             From TheHive Case → Velociraptor Collection:
+             
+             A. In TheHive case, document suspected endpoint:
+                - Add observable: endpoint hostname or IP
+                - Tag as "forensics" and "velociraptor"
+             
+             B. In Velociraptor:
+                - Search for matching agent by hostname
+                - Run forensic artifacts (processes, network, files, registry)
+                - Collect evidence into VQL notebooks
+             
+             C. Link back to TheHive:
+                - Create comment in case with Velociraptor investigation URL
+                - Attach screenshot of artifact results
+                - Document findings in case timeline
+          
+          2. FORENSIC DATA EXPORT
+             Export collected evidence from Velociraptor:
+             - Process listings with full command lines
+             - Network connection logs with timestamps
+             - File system artifacts with modification times
+             - Windows event log analysis
+             - Registry persistence mechanisms
+          
+          3. API ENDPOINTS FOR INTEGRATION
+             
+             Velociraptor:
+               GET /api/v1/clients
+               GET /api/v1/clients/{client_id}/logs
+               POST /api/v1/queries/create
+               GET /api/v1/users/me
+             
+             TheHive:
+               POST /api/v1/case/{case_id}/observable
+               GET /api/v1/case/{case_id}
+               POST /api/v1/case/{case_id}/comment
+          
+          4. CASE TEMPLATE FOR FORENSIC INVESTIGATIONS
+             Template: "[FORENSICS TEMPLATE] Endpoint Investigation"
+             
+             Fields:
+             - Case Title: Include hostname and investigation type
+             - Description: Reference Velociraptor investigation URL
+             - Severity: Based on findings
+             - TLP: AMBER by default
+             - Tags: forensics, velociraptor, endpoint-investigation
+             - Observables: Hostname, IP, process names, registry keys
+          
+          5. WORKFLOW EXAMPLE
+             
+             Alert from Wazuh → Suspected malware on endpoint
+                ↓
+             Create TheHive case with endpoint info
+                ↓
+             Assign forensic investigator
+                ↓
+             Investigator logs into Velociraptor
+                ↓
+             Selects matching agent (hostname)
+                ↓
+             Runs forensic artifacts:
+                - Process listing
+                - Network connections
+                - File modifications
+                - Event logs
+                ↓
+             Collects evidence into investigation notebook
+                ↓
+             Exports results and links to TheHive case
+                ↓
+             Adds findings and evidence to case timeline
+                ↓
+             Case resolution with forensic evidence documented
+          
+          Integration Status: ✅ READY
+          
+          Next: Validate forensic data collection (Task 5)
+        dest: /tmp/task4_thehive_integration.txt
+
+    - name: "Task 4: Display integration status"
+      debug:
+        msg: |
+          ✅ TASK 4 COMPLETE: Velociraptor ↔ TheHive integration configured
+          
+          Integration Features:
+          - Forensic investigation workflows
+          - Case-linked evidence collection
+          - Artifact result export to incidents
+          - API endpoints for automation
+          - Case templates for forensics
+
+  post_tasks:
+    - name: "Task 4: Save integration configuration"
+      copy:
+        content: |
+          INTEGRATION CONFIGURATION
+          =========================
+          TheHive URL: {{ thehive_url }}
+          Velociraptor API URL: {{ velociraptor_api_url }}
+          Organization: {{ thehive_org }}
+
+          Smoke test case title: {{ task4_test_case_title }}
+          
+          Status:
+          - TheHive Auth: {{ thehive_auth.status | default('checking...') }}
+          - Integration: Ready
+          - Case Create: {{ forensics_case.status | default('unknown') }}
+        dest: /tmp/task4_integration_status.txt

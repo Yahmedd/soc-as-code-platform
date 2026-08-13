@@ -1,0 +1,49 @@
+# Default Grafana configuration template
+# For full documentation, see: https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/
+
+# Grafana Configuration
+
+[server]
+# Protocol (http, https, h2, socket)
+protocol = {{ grafana_protocol | default('http') }}
+http_addr = 0.0.0.0
+http_port = {{ grafana_port }}
+domain = {{ ansible_hostname }}
+
+[security]
+# Admin credentials
+admin_user = {{ grafana_admin_user }}
+admin_password = {{ grafana_admin_password }}
+
+# Security settings
+allow_embedding = {{ grafana_allow_embedding | lower }}
+cookie_secure = {{ (grafana_cookie_secure | default(false)) | ternary('true', 'false') }}
+cookie_samesite = strict
+
+# Disable user signups (admin creates accounts)
+disable_gravatar = true
+disable_initial_admin_creation = false
+
+[users]
+# Allow users to sign up
+allow_sign_up = false
+# Allow users to create organizations
+allow_org_create = false
+# Default role for new users
+default_role = Viewer
+
+[auth.anonymous]
+# Enable anonymous access
+enabled = false
+
+[snapshots]
+# Enable dashboard snapshots
+external_enabled = false
+
+[dashboards]
+# Default home dashboard
+default_home_dashboard_path = /var/lib/grafana/dashboards/home.json
+
+[log]
+mode = file
+level = info

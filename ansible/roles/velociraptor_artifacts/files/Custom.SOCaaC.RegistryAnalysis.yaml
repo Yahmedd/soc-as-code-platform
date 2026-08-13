@@ -1,0 +1,15 @@
+name: Custom.SOCaaC.RegistryAnalysis
+description: "SOCaaC: Query Windows registry (persistence hunting)"
+author: "SOCaaC"
+type: CLIENT
+parameters:
+  - name: Path
+    type: string
+    default: 'HKEY_LOCAL_MACHINE\\Software\\**'
+    description: "Registry path glob to query"
+sources:
+  - name: reg
+    precondition: SELECT OS From info() where OS = 'windows'
+    query: |
+      SELECT Name, Value
+      FROM reg_query(path=Path)

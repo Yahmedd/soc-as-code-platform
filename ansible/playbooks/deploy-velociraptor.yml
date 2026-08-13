@@ -1,0 +1,7 @@
+---
+- name: Deploy Velociraptor EDR Platform
+  hosts: edr_servers
+  become: yes
+
+  roles:
+    - velociraptor

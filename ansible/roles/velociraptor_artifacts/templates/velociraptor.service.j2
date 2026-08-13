@@ -1,0 +1,13 @@
+[Unit]
+Description=Velociraptor EDR Server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/velociraptor/velociraptor --config /opt/velociraptor/server.config.yaml --definitions {{ velociraptor_definitions_dir }} frontend
+Restart=always
+RestartSec=10
+User=root
+
+[Install]
+WantedBy=multi-user.target

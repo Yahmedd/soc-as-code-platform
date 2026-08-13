@@ -1,0 +1,45 @@
+---
+# TASK 3: Configure Velociraptor Artifact Collection
+# Install custom artifact definitions so they are available in the GUI.
+- name: "TASK 3: Configure Velociraptor Artifact Collection"
+  hosts: edr_servers
+  gather_facts: false
+
+  vars:
+    velociraptor_definitions_dir: "/opt/velociraptor/artifacts"
+
+  pre_tasks:
+    - name: "Task 3: Pre-flight check"
+      debug:
+        msg: |
+          ╔════════════════════════════════════════════╗
+          ║  TASK 3: CONFIGURE ARTIFACT COLLECTION    ║
+          ║  Server: {{ ansible_host }}
+          ║  Artifacts: 6 SOCaaC custom artifacts
+          ║  Method: Load definitions from {{ velociraptor_definitions_dir }}
+          ╚════════════════════════════════════════════╝
+
+  roles:
+    - velociraptor_artifacts
+
+  post_tasks:
+    - name: "Task 3: Save artifact configuration status"
+      copy:
+        content: |
+          VELOCIRAPTOR ARTIFACT CONFIGURATION - TASK 3
+          ============================================
+
+          Status: ✅ CONFIGURED
+          Host: {{ ansible_host }}
+          Definitions Directory: {{ velociraptor_definitions_dir }}
+
+          Installed custom artifacts:
+          - Custom.SOCaaC.ProcessListing
+          - Custom.SOCaaC.NetworkConnections
+          - Custom.SOCaaC.FileModifications
+          - Custom.SOCaaC.EventLogAnalysis
+          - Custom.SOCaaC.RegistryAnalysis
+          - Custom.SOCaaC.MemoryAnalysis
+
+          Next: Integrate with TheHive (Task 4)
+        dest: /tmp/task3_artifact_configuration.txt

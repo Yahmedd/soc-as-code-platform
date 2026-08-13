@@ -1,0 +1,11 @@
+name: Custom.SOCaaC.EventLogAnalysis
+description: "SOCaaC: Sample Windows Event Log entries via WMI"
+author: "SOCaaC"
+type: CLIENT
+sources:
+  - name: wmi
+    precondition: SELECT OS From info() where OS = 'windows'
+    query: |
+      SELECT System, Computer, EventID, Type, TimeGenerated
+      FROM wmi(query='SELECT * FROM Win32_NTLogEvent')
+      LIMIT 1000

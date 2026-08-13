@@ -1,0 +1,78 @@
+---
+# Configure Wazuh to only generate/log alerts above a minimum rule level.
+# This reduces noise and, in AIO setups, reduces what gets indexed in OpenSearch
+# (since Filebeat ships from alerts.json).
+#
+# Usage:
+#   ANSIBLE_CONFIG=ansible/ansible.cfg \
+#   ansible-playbook -i ansible/inventories/production/hosts.yml ansible/playbooks/configure-wazuh-alert-level.yml
+#
+# Defaults:
+# - Reads `wazuh_alert_min_rule_level` from inventory (see ansible/inventories/production/hosts.yml)
+# - Wazuh levels are 0-15 (15 is most critical)
+
+- name: Configure Wazuh minimum alert level
+  hosts: wazuh_all_in_one
+  gather_facts: false
+  become: true
+
+  vars:
+    wazuh_ossec_conf_path: "/var/ossec/etc/ossec.conf"
+
+  tasks:
+    - name: Validate Wazuh minimum alert level
+      ansible.builtin.assert:
+        that:
+          - wazuh_alert_min_rule_level is defined
+          - (wazuh_alert_min_rule_level | int) >= 0
+          - (wazuh_alert_min_rule_level | int) <= 15
+        fail_msg: >-
+          Define wazuh_alert_min_rule_level (0-15) in the inventory,
+          e.g. in inventories/production/hosts.yml under all.vars.
+
+    - name: Check ossec.conf exists
+      ansible.builtin.stat:
+        path: "{{ wazuh_ossec_conf_path }}"
+      register: wazuh_ossec_conf
+
+    - name: Fail if ossec.conf not found
+      ansible.builtin.fail:
+        msg: >-
+          Expected Wazuh config at {{ wazuh_ossec_conf_path }}, but it does not exist.
+          If Wazuh is installed in a non-default path, override wazuh_ossec_conf_path.
+      when: not wazuh_ossec_conf.stat.exists
+
+    - name: Read ossec.conf (validate structure)
+      ansible.builtin.slurp:
+        path: "{{ wazuh_ossec_conf_path }}"
+      register: wazuh_ossec_conf_slurp
+
+    - name: Fail if <alerts> block is missing in ossec.conf
+      ansible.builtin.assert:
+        that:
+          - "(wazuh_ossec_conf_slurp.content | b64decode) is search('(?m)^\\s*<alerts>\\s*$')"
+        fail_msg: >-
+          The <alerts> block was not found in {{ wazuh_ossec_conf_path }}.
+          Refusing to insert <log_alert_level> because it could create an invalid config.
+
+    - name: Backup ossec.conf
+      ansible.builtin.copy:
+        src: "{{ wazuh_ossec_conf_path }}"
+        dest: "{{ wazuh_ossec_conf_path }}.bak"
+        remote_src: true
+        mode: preserve
+
+    - name: Set <log_alert_level> (minimum rule level to log/index)
+      ansible.builtin.lineinfile:
+        path: "{{ wazuh_ossec_conf_path }}"
+        regexp: '^\s*<log_alert_level>\d+</log_alert_level>\s*$'
+        line: "    <log_alert_level>{{ wazuh_alert_min_rule_level | int }}</log_alert_level>"
+        insertafter: '^\s*<alerts>\s*$'
+        backup: false
+      notify: Restart Wazuh manager
+
+  handlers:
+    - name: Restart Wazuh manager
+      ansible.builtin.service:
+        name: wazuh-manager
+        state: restarted

@@ -1,0 +1,155 @@
+---
+# Create reusable incident "template cases" via REST API using curl (no Python dependency).
+# TheHive 5.7's `/api/case/template` endpoint creates a case FROM an existing template;
+# it does not create templates themselves. So we implement templates as real cases tagged `template`.
+
+- name: Preflight - verify TheHive API status
+  shell: |
+    set -euo pipefail
+    curl -sS -f "{{ thehive_base_url }}/api/status" >/dev/null
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+
+- name: Create incident template cases (with temp API key file)
+  block:
+    - name: Write TheHive API key to a temporary file (for curl)
+      copy:
+        dest: /tmp/.thehive_api_key
+        mode: '0600'
+        content: "{{ thehive_api_key }}"
+      become: true
+      changed_when: false
+      no_log: true
+
+    - name: Preflight - validate TheHive API key (user/current)
+      shell: |
+        set -euo pipefail
+        key="$(cat /tmp/.thehive_api_key)"
+        org="{{ thehive_organisation | default('') }}"
+        org_args=()
+        if [ -n "$org" ]; then
+          org_args+=( -H "X-Organisation: ${org}" )
+        fi
+
+        http_code=$(curl -sS -o /tmp/thehive_user_current.json -w "%{http_code}" \
+          "${org_args[@]}" \
+          -H "Authorization: Bearer ${key}" \
+          -H "Accept: application/json" \
+          "{{ thehive_base_url }}/api/user/current")
+
+        if [ "$http_code" = "200" ]; then
+          exit 0
+        fi
+
+        echo "API key validation failed (HTTP ${http_code})" >&2
+        cat /tmp/thehive_user_current.json >&2 || true
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+      no_log: false
+
+    - name: Preflight - show API key identity (login/roles)
+      block:
+        - name: Read /api/user/current response
+          slurp:
+            src: /tmp/thehive_user_current.json
+          register: thehive_user_current_slurp
+          changed_when: false
+
+        - name: Parse API user info
+          set_fact:
+            thehive_api_user_login: >-
+              {{ (thehive_user_current_slurp.content | b64decode | from_json).login | default('unknown') }}
+            thehive_api_user_roles: >-
+              {{ (thehive_user_current_slurp.content | b64decode | from_json).roles | default([]) }}
+          changed_when: false
+
+        - name: Show API user info
+          debug:
+            msg: "TheHive API key user={{ thehive_api_user_login }} roles={{ thehive_api_user_roles }} org={{ thehive_organisation | default('') }}"
+          changed_when: false
+      rescue:
+        - name: Skip API key identity display (parse failed)
+          debug:
+            msg: "Skipping API key identity display (unable to parse /tmp/thehive_user_current.json)"
+          changed_when: false
+
+    - name: Fetch existing cases (Open) to avoid duplicates
+      shell: |
+        set -euo pipefail
+        key="$(cat /tmp/.thehive_api_key)"
+        org="{{ thehive_organisation | default('') }}"
+        org_args=()
+        if [ -n "$org" ]; then
+          org_args+=( -H "X-Organisation: ${org}" )
+        fi
+        curl -sS \
+          "${org_args[@]}" \
+          -H "Authorization: Bearer ${key}" \
+          -H "Accept: application/json" \
+          -H "Range: 0-999" \
+          "{{ thehive_base_url }}/api/case?status=Open"
+      args:
+        executable: /bin/bash
+      register: thehive_cases_existing_raw
+      changed_when: false
+
+    - name: Compute existing case titles
+      set_fact:
+        thehive_existing_case_titles: >-
+          {{ (thehive_cases_existing_raw.stdout | default('[]') | from_json)
+             | map(attribute='title')
+             | list }}
+      changed_when: false
+
+    - name: Create missing incident template cases
+      shell: |
+        set -euo pipefail
+        key="$(cat /tmp/.thehive_api_key)"
+        org="{{ thehive_organisation | default('') }}"
+        org_args=()
+        if [ -n "$org" ]; then
+          org_args+=( -H "X-Organisation: ${org}" )
+        fi
+        payload='{{ {
+          "title": ("TEMPLATE - " ~ item.title),
+          "description": item.description,
+          "severity": (item.severity | default(2)),
+          "tlp": (item.tlp | default(2)),
+          "tags": ((item.tags | default([])) + ["template"]) | unique,
+          "tasks": (item.tasks | default([]))
+        } | to_json }}'
+
+        http_code=$(curl -sS -o /tmp/thehive_case_create_body.json -w "%{http_code}" \
+          -X POST \
+          "${org_args[@]}" \
+          -H "Authorization: Bearer ${key}" \
+          -H "Accept: application/json" \
+          -H "Content-Type: application/json" \
+          --data "${payload}" \
+          "{{ thehive_base_url }}/api/case")
+
+        if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
+          exit 0
+        fi
+
+        echo "Case create failed (HTTP ${http_code})" >&2
+        cat /tmp/thehive_case_create_body.json >&2 || true
+        exit 1
+      args:
+        executable: /bin/bash
+      loop: "{{ thehive_case_templates | default([]) }}"
+      when:
+        - (thehive_case_templates | default([]) | length) > 0
+        - ("TEMPLATE - " ~ item.title) not in (thehive_existing_case_titles | default([]))
+      changed_when: true
+  always:
+    - name: Remove temporary API key file
+      file:
+        path: /tmp/.thehive_api_key
+        state: absent
+      become: true
+      changed_when: false

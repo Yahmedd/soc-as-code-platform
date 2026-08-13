@@ -1,0 +1,7 @@
+---
+- name: Deploy TheHive Case Management Platform
+  hosts: case_management
+  become: true
+
+  roles:
+    - thehive
