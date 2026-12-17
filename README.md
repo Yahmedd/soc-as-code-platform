@@ -94,7 +94,7 @@ Built and tested on a Proxmox lab during my end-of-studies internship (February 
 | Wazuh alerts forwarded to TheHive, alert-to-case workflow with case templates | Validated |
 | Grafana with a Wazuh data source and dashboard | Validated |
 | Cortex analyzers (including a custom VirusTotal v3 analyzer) | Built, partly validated |
-| Velociraptor forensics pipeline (`forensics.yml`) | Built, partly validated |
+| Velociraptor forensics pipeline (`forensics.yml`) | Validated |
 | Purple-team preparation with Atomic Red Team | Built, not yet run end to end |
 
 ## GRC layer

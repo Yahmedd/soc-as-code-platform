@@ -10,7 +10,7 @@ Control names are short descriptions in my own words.
 | A.5.24 | Being ready to handle incidents | TheHive with case templates; 10 response playbooks | `deploy-thehive.yml`, `compliance/incident-response/` |
 | A.5.25 | Deciding whether an event is an incident | Alert levels decide what becomes a case | `configure-wazuh-alert-level.yml` |
 | A.5.26 | Responding to incidents | Alerts forwarded to TheHive, enriched by Cortex | `deploy-wazuh-thehive-integration.yml`, `deploy-cortex.yml` |
-| A.5.28 | Keeping evidence | Velociraptor artifact collection (partly validated) | `forensics.yml` |
+| A.5.28 | Keeping evidence | Velociraptor artifact collection | `forensics.yml` |
 | A.8.2 | Limiting admin rights | Root login disabled; rules on sudo, SetUID and access to SOC tools | `common-hardening.yml`, rules 100002, 100007 |
 | A.8.5 | Strong login methods | SSH keys only, password login disabled; brute-force detection | `common-hardening.yml`, rules 100001, 1000001 |
 | A.8.7 | Protection against malware | Suricata C2 and beaconing rules; VirusTotal analyzer in Cortex | `detections/`, `scripts/cortex_virustotal_v3_analyzer.py` |
