@@ -1,0 +1,15 @@
+---
+# Full lab, in deployment order. Run scripts/get-dependencies.sh first.
+- import_playbook: common-hardening.yml
+- import_playbook: deploy-wazuh.yml
+- import_playbook: deploy-suricata.yml
+- import_playbook: configure-wazuh-suricata-custom-rules.yml
+- import_playbook: deploy-misp.yml
+- import_playbook: integrate-wazuh-misp-ioc-enrichment.yml
+- import_playbook: deploy-thehive.yml
+- import_playbook: deploy-cortex.yml
+- import_playbook: deploy-wazuh-thehive-integration.yml
+- import_playbook: deploy-grafana.yml
+- import_playbook: forensics.yml
+- import_playbook: validate-alert-to-case-workflow.yml
+- import_playbook: validate-soc-workflow.yml

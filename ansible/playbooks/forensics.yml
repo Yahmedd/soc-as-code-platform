@@ -1,0 +1,7 @@
+---
+# Endpoint forensics pipeline: Velociraptor server, agents, artifacts, TheHive link, then checks.
+- import_playbook: deploy-velociraptor-server.yml
+- import_playbook: deploy-velociraptor-agents.yml
+- import_playbook: configure-velociraptor-artifacts.yml
+- import_playbook: integrate-velociraptor-thehive.yml
+- import_playbook: validate-forensic-collection.yml
