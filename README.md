@@ -72,19 +72,38 @@ Quick start:
 
 ```bash
 cd terraform/proxmox
-terraform init
-terraform plan
+terraform init && terraform plan
 
-cd ../../ansible
-ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventories/lab/hosts.yml playbooks/deploy-misp.yml
+cd ../..
+bash scripts/get-dependencies.sh      # official Wazuh and MISP roles, pinned, plus the Ubuntu 24.04 MISP patch
+ansible-playbook -i ansible/inventories/lab/hosts.yml ansible/playbooks/site.yml
 ```
+
+`site.yml` runs the whole lab in order. Each step can also be run alone (for example `deploy-suricata.yml`).
+
+## What was validated
+
+Built and tested on a Proxmox lab during my end-of-studies internship (February to May 2026).
+
+| Part | Status |
+|---|---|
+| Proxmox VMs with Terraform (bpg provider), host hardening | Validated |
+| Wazuh single node (official wazuh-ansible v4.14.3), alert level and index retention | Validated |
+| Suricata with ET rules and custom rules, eve.json ingested by Wazuh | Validated |
+| MISP 2.5 on Ubuntu 24.04 (my patch to the upstream role), feeds, IOC enrichment in Wazuh | Validated |
+| Wazuh alerts forwarded to TheHive, alert-to-case workflow with case templates | Validated |
+| Grafana with a Wazuh data source and dashboard | Validated |
+| Cortex analyzers (including a custom VirusTotal v3 analyzer) | Built, partly validated |
+| Velociraptor forensics pipeline (`forensics.yml`) | Built, partly validated |
+| Purple-team preparation with Atomic Red Team | Built, not yet run end to end |
 
 ## Repository Structure
 
 - `ansible/` - deployment playbooks, roles, inventory, and integration helpers.
 - `assets/` - portfolio diagrams used by this README.
 - `detections/` - retained detection rules and rule examples.
-- `scripts/` - validation and maintenance helpers.
+- `scripts/` - dependency fetch, validation and lab maintenance helpers.
+- `patches/` - my fixes to upstream roles (MISP on Ubuntu 24.04).
 - `terraform/` - Proxmox infrastructure code.
 - `tests/` - attack-scenario inputs and environment checks.
 
