@@ -97,10 +97,19 @@ Built and tested on a Proxmox lab during my end-of-studies internship (February 
 | Velociraptor forensics pipeline (`forensics.yml`) | Built, partly validated |
 | Purple-team preparation with Atomic Red Team | Built, not yet run end to end |
 
+## GRC layer
+
+The SOC is mapped to the audit side, so it shows both what is detected and which control it proves:
+
+- [Detection mapping](compliance/detection-mapping.md): every custom Wazuh and Suricata rule → MITRE ATT&CK technique → ISO 27001:2022 control → evidence → response playbook.
+- [Incident response playbooks](compliance/incident-response/): 10 scenarios (SSH brute force, ransomware, phishing, data exfiltration...), each linked to its detections.
+- [Statement of Applicability excerpt](compliance/soa-excerpt.md): the 14 Annex A controls this repo implements in code, with the file that does it.
+
 ## Repository Structure
 
 - `ansible/` - deployment playbooks, roles, inventory, and integration helpers.
 - `assets/` - portfolio diagrams used by this README.
+- `compliance/` - MITRE ATT&CK and ISO 27001:2022 mapping, incident playbooks, SoA excerpt.
 - `detections/` - retained detection rules and rule examples.
 - `scripts/` - dependency fetch, validation and lab maintenance helpers.
 - `patches/` - my fixes to upstream roles (MISP on Ubuntu 24.04).

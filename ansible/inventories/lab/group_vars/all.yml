@@ -8,39 +8,39 @@
 # Wazuh rules will match on alert.signature_id to avoid string drift.
 suricata_iso27001_custom_rules:
   - sid: 1000001
-    msg: "ISO27001-A.9.4.2: SSH Brute Force Attempt"
+    msg: "ISO27001-A.8.5: SSH Brute Force Attempt"
     wazuh_level: 12
 
   - sid: 1000002
-    msg: "ISO27001-A.13.1.1: Port Scan Detected"
+    msg: "ISO27001-A.8.20: Port Scan Detected"
     wazuh_level: 15
 
   - sid: 1000003
-    msg: "ISO27001-A.13.1.1: ICMP Sweep Detected"
+    msg: "ISO27001-A.8.20: ICMP Sweep Detected"
     wazuh_level: 12
 
   - sid: 1000004
-    msg: "ISO27001-A.12.6.1: SQL Injection Attempt"
+    msg: "ISO27001-A.8.26: SQL Injection Attempt"
     wazuh_level: 12
 
   - sid: 1000005
-    msg: "ISO27001-A.12.6.1: Path Traversal Attempt"
+    msg: "ISO27001-A.8.26: Path Traversal Attempt"
     wazuh_level: 12
 
   - sid: 1000006
-    msg: "ISO27001-A.12.2.1: Suspicious C2 Communication"
+    msg: "ISO27001-A.8.7: Suspicious C2 Communication"
     wazuh_level: 14
 
   - sid: 1000007
-    msg: "ISO27001-A.12.2.1: Beaconing Behavior Detected"
+    msg: "ISO27001-A.8.7: Beaconing Behavior Detected"
     wazuh_level: 14
 
   - sid: 1000008
-    msg: "ISO27001-A.13.1.3: Large Data Transfer Out"
+    msg: "ISO27001-A.8.12: Large Data Transfer Out"
     wazuh_level: 12
 
   - sid: 1000009
-    msg: "ISO27001-A.13.1.3: DNS Tunneling Suspected"
+    msg: "ISO27001-A.8.12: DNS Tunneling Suspected"
     wazuh_level: 14
 
   - sid: 1000010
@@ -60,7 +60,7 @@ suricata_iso27001_custom_rules:
     wazuh_level: 14
 
   - sid: 1000014
-    msg: "ISO27001-A.8.1.3: Tor .onion DNS Lookup Detected"
+    msg: "ISO27001-A.5.10: Tor .onion DNS Lookup Detected"
     wazuh_level: 12
 
   - sid: 1000015
