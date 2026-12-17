@@ -3,7 +3,7 @@
 # Safe-by-default: does NOT require editing the official wazuh-ansible repository.
 #
 # Usage:
-#   ansible-playbook -i inventories/production/hosts.yml playbooks/configure-wazuh-retention.yml \
+#   ansible-playbook -i inventories/lab/hosts.yml playbooks/configure-wazuh-retention.yml \
 #     -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>
 #
 # Notes:
@@ -180,4 +180,4 @@
           - "Existing indices processed: {{ wazuh_indices | length }}"
 
 
-# ansible-playbook -i inventories/production/hosts.yml playbooks/configure-wazuh-retention.yml \ -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>
+# ansible-playbook -i inventories/lab/hosts.yml playbooks/configure-wazuh-retention.yml \ -e wazuh_indexer_user=<USER> -e wazuh_indexer_password=<PASS>

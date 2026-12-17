@@ -23,9 +23,9 @@ misp_url: "http://192.0.2.54"
 # Portfolio SOC | IoT/OT/IT Security Operations Center
 # ═══════════════════════════════════════════════════════════════════════
 # Append this to:
-#   ansible/inventories/production/group_vars/case_management.yml
+#   ansible/inventories/lab/group_vars/case_management.yml
 # Deploy with:
-#   ansible-playbook -i inventories/production/hosts.yml \
+#   ansible-playbook -i inventories/lab/hosts.yml \
 #     playbooks/deploy-thehive.yml --tags create_case_template
 # ═══════════════════════════════════════════════════════════════════════
 

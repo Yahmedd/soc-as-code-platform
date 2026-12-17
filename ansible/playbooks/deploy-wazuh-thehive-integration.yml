@@ -7,7 +7,7 @@
 # Usage:
 #   cd ansible
 #   ANSIBLE_CONFIG=./ansible.cfg \
-#     ansible-playbook -i inventories/production/hosts.yml \
+#     ansible-playbook -i inventories/lab/hosts.yml \
 #     playbooks/deploy-wazuh-thehive-integration.yml
 
 - name: Integrate Wazuh alerts into TheHive (Wazuh manager config)
@@ -34,7 +34,7 @@
           - thehive_host in hostvars
         fail_msg: >-
           Could not find a TheHive host in inventory group 'case_management'.
-          Ensure ansible/inventories/production/hosts.yml contains thehive-01 under case_management.
+          Ensure ansible/inventories/lab/hosts.yml contains thehive-01 under case_management.
 
     - name: Set TheHive connection facts (URL/org/key)
       ansible.builtin.set_fact:
@@ -49,7 +49,7 @@
           - wazuh_thehive_url | length > 0
         fail_msg: >-
           thehive_base_url is missing for {{ thehive_host }}.
-          Define it in ansible/inventories/production/group_vars/case_management.yml.
+          Define it in ansible/inventories/lab/group_vars/case_management.yml.
 
     - name: Fail if TheHive API key is missing
       ansible.builtin.assert:
@@ -57,7 +57,7 @@
           - wazuh_thehive_api_key | length > 0
         fail_msg: >-
           thehive_api_key is missing for {{ thehive_host }}.
-          Define it in ansible/inventories/production/group_vars/case_management.yml.
+          Define it in ansible/inventories/lab/group_vars/case_management.yml.
       no_log: true
 
     - name: Install dependencies (jq, curl)

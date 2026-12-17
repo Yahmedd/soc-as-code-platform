@@ -6,7 +6,7 @@
 # Usage:
 #   cd ansible
 #   ANSIBLE_CONFIG=./ansible.cfg \
-#     ansible-playbook -i inventories/production/hosts.yml \
+#     ansible-playbook -i inventories/lab/hosts.yml \
 #     playbooks/integrate-wazuh-misp-ioc-enrichment.yml
 
 - name: Integrate Wazuh with MISP (IOC enrichment)
@@ -33,7 +33,7 @@
           - misp_host in hostvars
         fail_msg: >-
           Could not find a MISP host in the inventory group 'threat_intel'.
-          Ensure ansible/inventories/production/hosts.yml contains misp-01 under threat_intel.
+          Ensure ansible/inventories/lab/hosts.yml contains misp-01 under threat_intel.
 
     - name: Set fact MISP base URL
       ansible.builtin.set_fact:
@@ -45,7 +45,7 @@
           - misp_url | length > 0
         fail_msg: >-
           Variable misp_base_url is missing for {{ misp_host }}.
-          Define it in ansible/inventories/production/group_vars/threat_intel.yml.
+          Define it in ansible/inventories/lab/group_vars/threat_intel.yml.
 
     - name: Read MISP API key (.ht_key) from MISP host
       ansible.builtin.slurp:

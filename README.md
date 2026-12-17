@@ -76,7 +76,7 @@ terraform init
 terraform plan
 
 cd ../../ansible
-ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventories/production/hosts.yml playbooks/deploy-misp.yml
+ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventories/lab/hosts.yml playbooks/deploy-misp.yml
 ```
 
 ## Repository Structure

@@ -4,7 +4,7 @@
 #
 # Usage:
 #   ANSIBLE_CONFIG=ansible/ansible.cfg \
-#   ansible-playbook -i ansible/inventories/production/hosts.yml \
+#   ansible-playbook -i ansible/inventories/lab/hosts.yml \
 #     ansible/playbooks/configure-wazuh-suricata-custom-rules.yml
 
 - name: Configure Wazuh Suricata custom rules (ISO27001)

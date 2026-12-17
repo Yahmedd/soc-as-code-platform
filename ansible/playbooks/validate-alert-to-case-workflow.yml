@@ -9,7 +9,7 @@
 # Usage:
 #   cd ansible
 #   ANSIBLE_CONFIG=./ansible.cfg \
-#     ansible-playbook -i inventories/production/hosts.yml \
+#     ansible-playbook -i inventories/lab/hosts.yml \
 #     playbooks/validate-alert-to-case-workflow.yml
 
 - name: Generate workflow test ID

@@ -5,7 +5,7 @@
 # Usage:
 #   cd ansible
 #   ANSIBLE_CONFIG=./ansible.cfg \
-#     ansible-playbook -i inventories/production/hosts.yml \
+#     ansible-playbook -i inventories/lab/hosts.yml \
 #     playbooks/validate-thehive-cortex-enrichment.yml
 
 - name: Validate TheHive + Cortex Enrichment Workflow

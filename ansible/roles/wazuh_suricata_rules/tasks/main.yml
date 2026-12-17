@@ -6,7 +6,7 @@
       - (suricata_iso27001_custom_rules | length) > 0
     fail_msg: >-
       suricata_iso27001_custom_rules is not defined.
-      Define it in inventory/group_vars (e.g., inventories/production/group_vars/all.yml).
+      Define it in inventory/group_vars (e.g., inventories/lab/group_vars/all.yml).
 
 - name: Deploy Wazuh custom rules for Suricata ISO27001 SIDs
   ansible.builtin.template:

@@ -309,7 +309,7 @@
             - task6_validate_soc_workflow.yml
             - task7_performance_tuning.yml
           
-          Configuration Location: /ansible/inventories/production/
+          Configuration Location: /ansible/inventories/lab/
             - group_vars/edr_servers.yml (Velociraptor config)
             - hosts.yml (Inventory)
           
