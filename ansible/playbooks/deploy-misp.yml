@@ -12,7 +12,7 @@
   become: yes
   
   roles:
-    - role: ../../test/ansible-MISP
+    - role: ../vendor/ansible-MISP
       tags: misp
 
   post_tasks:
@@ -41,7 +41,7 @@
           - ""
           - "Documentation:"
           - "  Step-by-step: ansible/STEP_BY_STEP_MISP.md"
-          - "  Comprehensive: ansible/test/ansible-MISP/DEPLOYMENT_DOC.md (to be created)"
+          - "  Comprehensive: https://github.com/juju4/ansible-MISP"
           - ""
           - "Default Enabled Feeds:"
           - "  - CIRCL OSINT Feed (feed ID: 1)"

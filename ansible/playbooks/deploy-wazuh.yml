@@ -1,0 +1,4 @@
+---
+# Wazuh single-node (manager, indexer, dashboard) with the official wazuh-ansible playbook.
+# Run scripts/get-dependencies.sh first. Upstream targets the "aio" group (see inventories/lab/hosts.yml).
+- import_playbook: ../vendor/wazuh-ansible/playbooks/wazuh-single.yml

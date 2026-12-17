@@ -148,3 +148,5 @@ _site/
 # Local testing
 local-test/
 scratch/
+# Upstream code fetched by scripts/get-dependencies.sh
+ansible/vendor/

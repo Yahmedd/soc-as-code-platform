@@ -1,0 +1,819 @@
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/handlers/main.yml ../../../socaac-project/ansible/test/ansible-MISP/handlers/main.yml
+--- a/handlers/main.yml
++++ b/handlers/main.yml
+@@ -1,9 +1,8 @@
+ ---
+-
+ - name: Reload systemd
+   ansible.builtin.systemd:
+-    daemon_reload: yes
+-  become: yes
++    daemon_reload: true
++  become: true
+   become_user: root
+   when:
+     - not is_container|bool
+@@ -12,7 +11,7 @@
+   ansible.builtin.service:
+     name: misp-modules
+     state: restarted
+-  become: yes
++  become: true
+   become_user: root
+   when:
+     - not is_container|bool
+@@ -75,7 +74,7 @@
+ 
+ - name: Restart redis
+   ansible.builtin.service:
+-    name: redis
++    name: "{{ redis_svc | default('redis-server') }}"
+     state: restarted
+   when:
+     - not is_container|bool
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/apache2.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/apache2.yml
+--- a/tasks/apache2.yml
++++ b/tasks/apache2.yml
+@@ -1,5 +1,158 @@
+ ---
+ 
++- name: Debian/Ubuntu | Check if apache SSL module is enabled
++  ansible.builtin.stat:
++    path: /etc/apache2/mods-enabled/ssl.load
++  register: misp_apache_ssl_mod
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++
++- name: Debian/Ubuntu | Enable apache SSL module early
++  ansible.builtin.command:
++    cmd: a2enmod ssl
++    creates: /etc/apache2/mods-enabled/ssl.load
++  notify:
++    - Restart webserver
++    - Restart webserver - docker,debian
++    - Restart webserver - docker,redhat
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++    - misp_apache_ssl_mod.stat.exists is defined
++    - not misp_apache_ssl_mod.stat.exists
++
++- name: Debian/Ubuntu | Count existing Apache Listen 443 directives
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    grep -cE '^\s*Listen\s+(\S+:)?443(\s+.*)?$' /etc/apache2/ports.conf || true
++  args:
++    executable: /bin/bash
++  register: misp_apache_listen443_total
++  changed_when: false
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Count canonical 'Listen 443' directive
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    grep -cE '^\s*Listen\s+443\s*$' /etc/apache2/ports.conf || true
++  args:
++    executable: /bin/bash
++  register: misp_apache_listen443_canonical
++  changed_when: false
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Remove non-canonical/duplicate Listen 443 directives
++  ansible.builtin.lineinfile:
++    path: /etc/apache2/ports.conf
++    regexp: '^\s*Listen\s+(\S+:)?443(\s+.*)?$'
++    state: absent
++  notify:
++    - Restart webserver
++    - Restart webserver - docker,debian
++    - Restart webserver - docker,redhat
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++    - (misp_apache_listen443_total.stdout | default('0') | trim | int) != 1 or (misp_apache_listen443_canonical.stdout | default('0') | trim | int) != 1
++
++- name: Debian/Ubuntu | Ensure exactly one canonical Listen 443 directive
++  ansible.builtin.lineinfile:
++    path: /etc/apache2/ports.conf
++    regexp: '^\s*Listen\s+443\s*$'
++    line: 'Listen 443'
++    insertafter: '^\s*Listen\s+80\s*$'
++  notify:
++    - Restart webserver
++    - Restart webserver - docker,debian
++    - Restart webserver - docker,redhat
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++    - (misp_apache_listen443_total.stdout | default('0') | trim | int) != 1 or (misp_apache_listen443_canonical.stdout | default('0') | trim | int) != 1
++
++- name: Debian | Disable default SSL apache config
++  ansible.builtin.file:
++    dest: /etc/apache2/sites-enabled/default-ssl.conf
++    state: absent
++  notify:
++    - Restart webserver
++    - Restart webserver - docker,debian
++    - Restart webserver - docker,redhat
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Check if SSL certificate exists
++  ansible.builtin.stat:
++    path: "{{ ssl_dir }}/{{ ansible_facts['fqdn'] }}.crt"
++  register: misp_ssl_crt
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Check if SSL private key exists
++  ansible.builtin.stat:
++    path: "{{ ssl_privatedir }}/{{ ansible_facts['fqdn'] }}.key"
++  register: misp_ssl_key
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Generate self-signed SSL certificate (lab)
++  ansible.builtin.command:
++    cmd: >-
++      openssl req -x509 -nodes -newkey rsa:2048
++      -subj "/CN={{ ansible_facts['fqdn'] }}"
++      -keyout "{{ ssl_privatedir }}/{{ ansible_facts['fqdn'] }}.key"
++      -out "{{ ssl_dir }}/{{ ansible_facts['fqdn'] }}.crt"
++      -days 3650
++    creates: "{{ ssl_dir }}/{{ ansible_facts['fqdn'] }}.crt"
++  notify:
++    - Restart webserver
++    - Restart webserver - docker,debian
++    - Restart webserver - docker,redhat
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++    - (misp_ssl_crt.stat.exists is defined and not misp_ssl_crt.stat.exists) or (misp_ssl_key.stat.exists is defined and not misp_ssl_key.stat.exists)
++
++- name: Debian/Ubuntu | Fix SSL key permissions
++  ansible.builtin.file:
++    path: "{{ ssl_privatedir }}/{{ ansible_facts['fqdn'] }}.key"
++    owner: root
++    group: "{{ ssl_user | default('ssl-cert') }}"
++    mode: '0640'
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Debian/Ubuntu | Fix SSL cert permissions
++  ansible.builtin.file:
++    path: "{{ ssl_dir }}/{{ ansible_facts['fqdn'] }}.crt"
++    owner: root
++    group: root
++    mode: '0644'
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++    - misp_base_port | int == 443
++
++- name: Ensure apache hardening include file exists (standalone)
++  ansible.builtin.copy:
++    dest: "{{ apacheetc }}/harden-apache2-https.conf"
++    content: |
++      # Managed by ansible-MISP (standalone mode)
++      # This file is normally provided by a separate hardening role.
++      # Keep it minimal to avoid breaking Apache on fresh installs.
++    mode: '0644'
++  when:
++    - misp_webserver_harden | bool
++    - misp_base_port | int == 443
++    - ansible_facts['os_family'] == 'Debian'
++
+ ## FIXME! or ssl ?
+ - name: Configure apache
+   ansible.builtin.template:
+@@ -29,6 +182,7 @@
+   with_items:
+     - headers
+     - rewrite
++    - ssl
+   notify:
+     - Restart webserver
+     - Restart webserver - docker,debian
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/background-jobs.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/background-jobs.yml
+--- a/tasks/background-jobs.yml
++++ b/tasks/background-jobs.yml
+@@ -34,7 +34,7 @@
+     executable: "{{ php_bin | default(omit) }}"
+   register: pkg_result
+   until: pkg_result is success
+-  become: yes
++  become: true
+   become_user: "{{ www_user }}"
+ 
+ - name: Install PHP composer dependencies for background-jobs
+@@ -52,7 +52,7 @@
+     prefer_dist: true
+   register: pkg_result
+   until: pkg_result is success
+-  become: yes
++  become: true
+   become_user: "{{ www_user }}"
+ 
+ - name: Add http server for supervisord
+@@ -66,6 +66,7 @@
+       password={{ misp_supervisorhttp_pass }}
+   notify:
+     - Supervisor update
++  register: supervisord_http_conf
+ 
+ - name: Configure misp-workers in supervisor
+   ansible.builtin.template:
+@@ -74,8 +75,46 @@
+     mode: '0644'
+   notify:
+     - Supervisor update
++  register: misp_workers_conf
+ 
+-- name: Ensure supervisor service is enabled
++- name: Ensure supervisor service is enabled and running
+   ansible.builtin.service:
+     name: "{{ supervisor_service }}"
+-    enabled: "yes"
++    enabled: true
++    state: started
++
++- name: Check if supervisord XML-RPC is already listening on 127.0.0.1:9001
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    ss -ltn '( sport = :9001 )' | awk 'NR>1{print $0}' | wc -l
++  args:
++    executable: /bin/bash
++  register: supervisor_port_9001_count
++  changed_when: false
++
++- name: Restart supervisor to apply inet_http_server configuration
++  ansible.builtin.service:
++    name: "{{ supervisor_service }}"
++    state: restarted
++  when: >
++    (supervisor_port_9001_count.stdout | int) == 0 or
++    (supervisord_http_conf is defined and supervisord_http_conf.changed) or
++    (misp_workers_conf is defined and misp_workers_conf.changed)
++
++- name: Reload supervisor programs
++  ansible.builtin.command: supervisorctl reread
++  register: supervisor_reread
++  changed_when: true
++  failed_when: false
++
++- name: Apply supervisor program updates
++  ansible.builtin.command: supervisorctl update
++  register: supervisor_update
++  changed_when: true
++  failed_when: false
++
++- name: Wait for supervisord XML-RPC to listen on 127.0.0.1:9001
++  ansible.builtin.wait_for:
++    host: 127.0.0.1
++    port: 9001
++    timeout: 30
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/main.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/main.yml
+--- a/tasks/main.yml
++++ b/tasks/main.yml
+@@ -519,6 +519,27 @@
+     - { regexp: 'db login', replace: "{{ misp_db_user }}" }
+     - { regexp: 'db password', replace: "{{ misp_db_pass }}" }
+   no_log: "{{ misp_no_log }}"
++
++- name: Ensure MysqlObserverExtended database connection exists
++  ansible.builtin.blockinfile:
++    path: "{{ misp_rootdir }}/app/Config/database.php"
++    marker: "// {mark} ANSIBLE_MISP_MYSQL_OBSERVER"
++    insertbefore: '^\\s*}\\s*$'
++    owner: "{{ www_user }}"
++    mode: '0640'
++    block: |
++      public $MysqlObserverExtended = array(
++        'datasource' => 'Database/Mysql',
++        'persistent' => false,
++        'host' => 'localhost',
++        'login' => '{{ misp_db_user }}',
++        'password' => '{{ misp_db_pass }}',
++        'database' => 'misp',
++        'prefix' => '',
++        'encoding' => 'utf8',
++      );
++  when:
++    - ansible_facts['os_family'] == 'Debian'
+ - name: Set CakeResque bootstrap to true
+   ansible.builtin.lineinfile:
+     dest: "{{ misp_rootdir }}/app/Config/bootstrap.php"
+@@ -580,6 +601,7 @@
+     owner: "{{ www_user }}"
+   tags:
+     - salt
++    - misp
+ 
+ - name: Check if webroot gpg.asc exists
+   ansible.builtin.stat:
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/misp-add-users.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/misp-add-users.yml
+--- a/tasks/misp-add-users.yml
++++ b/tasks/misp-add-users.yml
+@@ -9,15 +9,83 @@
+   ansible.builtin.stat:
+     path: "{{ misp_rootdir }}/.admin_pass_set"
+   register: ap
++
++- name: Check if any MISP users exist
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: >-
++      mysql --protocol=socket
++      --socket=/var/run/mysqld/mysqld.sock
++      -N -s
++      -e "SELECT COUNT(*) FROM users;"
++      misp
++  become: true
++  register: misp_users_count
++  changed_when: false
++  when: not ap.stat.exists
++
++- name: Initialise MISP (create first user) if users table is empty
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: "{{ misp_rootdir }}/app/Console/cake userInit -q"
++  become: true
++  become_user: "{{ www_user }}"
++  register: misp_userinit
++  changed_when: false
++  failed_when: false
++  when:
++    - not ap.stat.exists
++    - (misp_users_count.stdout | trim) == '0'
++
++- name: Check if configured admin user exists
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: >-
++      mysql --protocol=socket
++      --socket=/var/run/mysqld/mysqld.sock
++      -N -s
++      -e "SELECT COUNT(*) FROM users WHERE email='{{ misp_web_user }}';"
++      misp
++  become: true
++  register: misp_admin_user_exists
++  changed_when: false
++  when: not ap.stat.exists
++
++- name: Get current first admin email (role_id=1)
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: >-
++      mysql --protocol=socket
++      --socket=/var/run/mysqld/mysqld.sock
++      -N -s
++      -e "SELECT email FROM users ORDER BY id ASC LIMIT 1;"
++      misp
++  become: true
++  register: misp_current_admin_email
++  changed_when: false
++  when:
++    - not ap.stat.exists
++    - (misp_admin_user_exists.stdout | trim) == '0'
++
++- name: Align admin email to configured value
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: >-
++      mysql --protocol=socket
++      --socket=/var/run/mysqld/mysqld.sock
++      -e "UPDATE users SET email='{{ misp_web_user }}' WHERE id=(SELECT id FROM (SELECT id FROM users ORDER BY id ASC LIMIT 1) AS t);"
++      misp
++  become: true
++  changed_when: true
++  when:
++    - not ap.stat.exists
++    - (misp_admin_user_exists.stdout | trim) == '0'
++    - (misp_current_admin_email.stdout | trim) | length > 0
++    - (misp_current_admin_email.stdout | trim) != (misp_web_user | trim)
+ - name: Set admin password
+   # ansible.builtin.command: "{{ misp_rootdir }}/app/Console/cake Password \"{{ misp_web_user }}\" \"{{ misp_web_pass }}\""
+   ansible.builtin.command:  # noqa no-changed-when
+     cmd: "{{ misp_rootdir }}/app/Console/cake user change_pw \"{{ misp_web_user }}\" \"{{ misp_web_pass }}\""
+-  become: yes
++  become: true
+   become_user: "{{ www_user }}"
+   when: not ap.stat.exists
+   register: cakep
+-  failed_when: "'User not found.' in cakep.stdout or 'Error:' in cakep.stderr"
++  failed_when: cakep.rc != 0
+ - name: Admin pass set marker
+   ansible.builtin.file:
+     dest: "{{ misp_rootdir }}/.admin_pass_set"
+@@ -56,7 +124,7 @@
+ 
+ - name: Ensure PyMISP API working
+   ansible.builtin.command: "{{ misp_virtualenv }}/bin/python ./last.py -l 10"
+-  become: yes
++  become: true
+   become_user: "{{ www_user }}"
+   args:
+     chdir: "{{ misp_rootdir }}/PyMISP/examples"
+@@ -71,7 +139,7 @@
+   block:
+     - name: List current users
+       ansible.builtin.command: "{{ misp_virtualenv }}/bin/python ./users_list.py"
+-      become: yes
++      become: true
+       become_user: "{{ www_user }}"
+       args:
+         chdir: "{{ misp_rootdir }}/PyMISP/examples"
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/misp-key-file.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/misp-key-file.yml
+--- a/tasks/misp-key-file.yml
++++ b/tasks/misp-key-file.yml
+@@ -5,10 +5,30 @@
+     path: "{{ misp_key_file }}"
+   register: skey
+ 
++- name: Check how many users exist in DB
++  ansible.builtin.shell: >-
++    mysql --batch --skip-column-names
++    -e "SELECT COUNT(*) FROM users;"
++    misp
++  args:
++    executable: /bin/bash
++  become: true
++  register: misp_users_count
++  changed_when: false
++  failed_when: false
++  no_log: "{{ misp_no_log }}"
++  when:
++    - ansible_facts['os_family'] == 'Debian'
++
++- name: Set fact misp_users_count_int
++  ansible.builtin.set_fact:
++    misp_users_count_int: "{{ (misp_users_count.stdout | default('0') | trim | int) }}"
++  no_log: "{{ misp_no_log }}"
++
+ # - debug: var=skey
+ 
+ - name: Key file
+-  when: not skey.stat.exists or skey.stat.size == 0
++  when: (not skey.stat.exists) or (skey.stat.size == 0) or (misp_users_count_int | default(0) | int == 0)
+   block:
+     - name: "Replace default MISP admin by {{ misp_web_user }}"
+       ansible.builtin.replace:
+@@ -31,18 +51,95 @@
+     - name: Generate key file - cake userInit
+       ansible.builtin.shell: "{{ misp_rootdir }}/app/Console/cake userInit -q | tee {{ misp_key_file }}"
+       args:
+-        creates: "{{ misp_key_file }}"
+-      become: yes
++        executable: /bin/bash
++      become: true
+       become_user: "{{ www_user }}"
+       register: userinit
+-      no_log: "{{ misp_no_log }}"
+-      failed_when: "'Error' in userinit.stderr"
+-      ignore_errors: true
++      # no_log: "{{ misp_no_log }}"
++      failed_when: false
+     # - debug: var=userinit
+     - name: Set fact userkey
+       ansible.builtin.set_fact:
+-        userkey: "{{ userinit.stdout }}"
++        userkey: "{{ userinit.stdout | default('') | trim }}"
++      no_log: "{{ misp_no_log }}"
++
++    - name: Already initialised | Get authkey from DB (users by email)
++      ansible.builtin.shell: >-
++        mysql --batch --skip-column-names
++        -e "SELECT authkey FROM users WHERE email='{{ misp_web_user }}' AND authkey IS NOT NULL AND authkey != '' LIMIT 1;"
++        misp
++      args:
++        executable: /bin/bash
++      become: true
++      register: misp_userkey_db_email
++      changed_when: false
++      failed_when: false
++      no_log: "{{ misp_no_log }}"
++      when:
++        - ansible_facts['os_family'] == 'Debian'
++        - "userkey | length == 0 or 'Script aborted: MISP instance already initialised.' in userkey"
++
++    - name: Already initialised | Get authkey from DB (first admin user)
++      ansible.builtin.shell: >-
++        mysql --batch --skip-column-names
++        -e "SELECT authkey FROM users WHERE role_id=1 AND authkey IS NOT NULL AND authkey != '' LIMIT 1;"
++        misp
++      args:
++        executable: /bin/bash
++      become: true
++      register: misp_userkey_db_admin
++      changed_when: false
++      failed_when: false
++      no_log: "{{ misp_no_log }}"
++      when:
++        - ansible_facts['os_family'] == 'Debian'
++        - "userkey | length == 0 or 'Script aborted: MISP instance already initialised.' in userkey"
++        - "misp_userkey_db_email.stdout | default('') | trim | length == 0"
++
++    - name: Already initialised | Get authkey from DB (auth_keys table)
++      ansible.builtin.shell: >-
++        mysql --batch --skip-column-names
++        -e "SELECT authkey FROM auth_keys WHERE user_id=(SELECT id FROM users WHERE email='{{ misp_web_user }}' LIMIT 1) ORDER BY id DESC LIMIT 1;"
++        misp
++      args:
++        executable: /bin/bash
++      become: true
++      register: misp_userkey_db_auth_keys
++      changed_when: false
++      failed_when: false
++      no_log: "{{ misp_no_log }}"
++      when:
++        - ansible_facts['os_family'] == 'Debian'
++        - "userkey | length == 0 or 'Script aborted: MISP instance already initialised.' in userkey"
++        - "misp_userkey_db_email.stdout | default('') | trim | length == 0"
++        - "misp_userkey_db_admin.stdout | default('') | trim | length == 0"
++
++    - name: Already initialised | Prefer DB authkey if found
++      ansible.builtin.set_fact:
++        userkey: >-
++          {{
++            (misp_userkey_db_email.stdout | default('') | trim)
++            if (misp_userkey_db_email.stdout | default('') | trim | length > 0)
++            else (
++              (misp_userkey_db_admin.stdout | default('') | trim)
++              if (misp_userkey_db_admin.stdout | default('') | trim | length > 0)
++              else (misp_userkey_db_auth_keys.stdout | default('') | trim)
++            )
++          }}
+       no_log: "{{ misp_no_log }}"
++      when:
++        - "userkey | length == 0 or 'Script aborted: MISP instance already initialised.' in userkey"
++
++    - name: Ensure key file exists with discovered authkey
++      ansible.builtin.copy:
++        dest: "{{ misp_key_file }}"
++        content: "{{ userkey | trim }}\n"
++        owner: "{{ www_user }}"
++        group: "{{ www_user }}"
++        mode: '0640'
++      become: true
++      when:
++        - "userkey | default('') | trim | length > 0"
+ - name: Existing key file
+   when: skey.stat.exists
+   block:
+@@ -53,7 +150,7 @@
+       no_log: "{{ misp_no_log }}"
+     - name: Set fact userkey
+       ansible.builtin.set_fact:
+-        userkey: "{{ userinit2.stdout }}"
++        userkey: "{{ userinit2.stdout | default('') | trim }}"
+ 
+ # - debug: var=userkey
+ 
+@@ -61,4 +158,4 @@
+ - name: Check no script error
+   ansible.builtin.fail:
+     msg: "Fatal! error retrieving user key"
+-  when: "'Script aborted: MISP instance already initialised.' in userkey or not userkey"
++  when: "not (userkey | default('') | trim | length > 0)"
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/mysql-configure-login.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/mysql-configure-login.yml
+--- a/tasks/mysql-configure-login.yml
++++ b/tasks/mysql-configure-login.yml
+@@ -2,41 +2,64 @@
+ 
+ - name: Database initialization
+   block:
+-    - name: Creating mysql misp db
++    - name: Set MySQL admin variables for quick setup
++      ansible.builtin.set_fact:
++        misp_mysql_user: root
++        misp_mysql_pass: ''
++        misp_mysql_login_unix_socket: /var/run/mysqld/mysqld.sock
++
++    - name: Create MISP database
+       community.mysql.mysql_db:
+         name: misp
+         state: present
++        check_implicit_admin: true
++        login_unix_socket: "{{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}"
+         login_user: "{{ misp_mysql_user | default(omit) }}"
+         login_password: "{{ misp_mysql_pass | default(omit) }}"
+-      no_log: "{{ misp_no_log }}"
+   rescue:
+     - name: Ensure db user has not empty password
+       community.mysql.mysql_user:
+         name: "{{ misp_mysql_user }}"
+         password: "{{ misp_mysql_pass }}"
+         state: present
++        check_implicit_admin: true
++        login_unix_socket: "{{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}"
+         login_user: "{{ misp_mysql_user }}"
+         login_password: ""
+       when:
+-        - misp_mysql_user is defined and misp_mysql_user|length > 0
+-        - misp_mysql_pass is defined and misp_mysql_pass|length > 0
++        - misp_mysql_user is defined and misp_mysql_user | length > 0
++        - misp_mysql_pass is defined and misp_mysql_pass | length > 0
+     - name: Creating mysql misp db
+       community.mysql.mysql_db:
+         name: misp
+         state: present
++        check_implicit_admin: true
++        login_unix_socket: "{{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}"
+         login_user: "{{ misp_mysql_user | default(omit) }}"
+         login_password: "{{ misp_mysql_pass | default(omit) }}"
+-      no_log: "{{ misp_no_log }}"
+ 
+ - name: Check if mysql import done
+   ansible.builtin.stat:
+     path: /root/.mysql_misp_imported
+   register: mispdbloaded
+ 
++- name: Check if MISP schema exists (users table)
++  ansible.builtin.command:  # noqa no-changed-when
++    cmd: >-
++      mysql --protocol=socket
++      --socket={{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}
++      -N -s
++      -e "SELECT 1 FROM information_schema.tables WHERE table_schema='misp' AND table_name='users' LIMIT 1;"
++  register: misp_schema_users
++  changed_when: false
++
++- name: Set schema present flag
++  ansible.builtin.set_fact:
++    misp_schema_present: "{{ (misp_schema_users.stdout | trim) == '1' }}"
++
+ - name: Pre-mysql5.6 | force MyISAM mysql engine to support FULLTEXT indexes
+   ansible.builtin.replace:
+     dest: "{{ misp_rootdir }}/INSTALL/MYSQL.sql"
+-    regexp: "ENGINE=\\w+"
+     replace: "ENGINE=MyISAM"
+     mode: '0644'
+     backup: yes
+@@ -45,25 +68,32 @@
+ - name: Importing mysql misp db template
+   community.mysql.mysql_db:
+     name: misp
+-    state: import
+     target: "{{ misp_rootdir }}/INSTALL/MYSQL.sql"
++    state: import
++    check_implicit_admin: true
++    login_unix_socket: "{{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}"
+     login_user: "{{ misp_mysql_user | default(omit) }}"
+     login_password: "{{ misp_mysql_pass | default(omit) }}"
+-  no_log: "{{ misp_no_log }}"
++  # no_log: "{{ misp_no_log }}"
+   when:
+-    - not mispdbloaded.stat.exists
++    - not misp_schema_present | bool
++  register: misp_mysql_import
+ - name: Add marker for mysql import
+   ansible.builtin.file:
+     dest: /root/.mysql_misp_imported
+-    mode: '0600'
+     state: touch
+-  when: not mispdbloaded.stat.exists
++  when:
++    - misp_mysql_import is defined
++    - not (misp_mysql_import.failed | default(false))
+ - name: Creating mysql misp db user
+   community.mysql.mysql_user:
+     name: "{{ misp_db_user }}"
+     password: "{{ misp_db_pass }}"
++    update_password: always
+     priv: "*.*:USAGE/misp.*:ALL"
+     state: present
++    check_implicit_admin: true
++    login_unix_socket: "{{ misp_mysql_login_unix_socket | default('/var/run/mysqld/mysqld.sock') }}"
+     login_user: "{{ misp_mysql_user | default(omit) }}"
+     login_password: "{{ misp_mysql_pass | default(omit) }}"
+-  no_log: "{{ misp_no_log }}"
++  # no_log: "{{ misp_no_log }}"
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/php-conflict.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/php-conflict.yml
+--- a/tasks/php-conflict.yml
++++ b/tasks/php-conflict.yml
+@@ -9,16 +9,17 @@
+     msg: "{{ item }}"
+   loop: "{{ ansible_facts.packages | select('match', '^php-*') | list }}"
+ 
+-- name: Check debian alternatives
++# Use non-interactive command to avoid hanging
++- name: Check debian alternatives (non-interactive)
+   ansible.builtin.command:
+-    cmd: update-alternatives --config php
+-  become: yes
++    cmd: update-alternatives --display php
++  become: true
+   changed_when: false
+ 
+ - name: Set debian alternatives
+   ansible.builtin.command:
+     cmd: update-alternatives --set php /usr/bin/php7.4
+-  become: yes
++  become: true
+   changed_when: false
+   when:
+     - (ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_major_version'] | int == 22)
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/tasks/redis-secure.yml ../../../socaac-project/ansible/test/ansible-MISP/tasks/redis-secure.yml
+--- a/tasks/redis-secure.yml
++++ b/tasks/redis-secure.yml
+@@ -23,6 +23,86 @@
+   notify:
+     - Restart redis
+ 
++- name: Redis | ensure no password is required when misp_redis_password is empty
++  ansible.builtin.lineinfile:
++    dest: "{{ redis_conf }}"
++    regexp: '^requirepass\s+.*'
++    state: absent
++    mode: '0644'
++    backup: yes
++  when: misp_redis_password is not defined or misp_redis_password | length == 0
++  notify:
++    - Restart redis
++
++- name: Redis | Detect configured ACL file
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    awk '$1=="aclfile"{print $2}' {{ redis_conf }} | tail -n1 || true
++  args:
++    executable: /bin/bash
++  register: redis_aclfile
++  changed_when: false
++  failed_when: false
++
++- name: Redis | Ensure default ACL user has a password
++  ansible.builtin.lineinfile:
++    path: "{{ redis_aclfile.stdout | trim }}"
++    regexp: '^\s*user\s+default\s+'
++    line: "user default on >{{ misp_redis_password }} ~* +@all"
++    create: true
++    mode: '0640'
++  when:
++    - misp_redis_password is defined
++    - misp_redis_password | length > 0
++    - redis_aclfile.stdout is defined
++    - (redis_aclfile.stdout | trim) | length > 0
++  notify:
++    - Restart redis
++
++- name: Redis | Check runtime ACL configuration
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    redis-cli CONFIG GET aclfile 2>/dev/null | awk 'NR==2{print $0}' || true
++  args:
++    executable: /bin/bash
++  register: redis_aclfile_runtime
++  changed_when: false
++  failed_when: false
++
++- name: Redis | Check runtime default user ACL state
++  ansible.builtin.shell: >-
++    set -o pipefail;
++    redis-cli ACL GETUSER default 2>/dev/null | tr '\n' ' ' || true
++  args:
++    executable: /bin/bash
++  register: redis_default_user_acl
++  changed_when: false
++  failed_when: false
++
++- name: Redis | Enforce default user password at runtime (ACL mode)
++  ansible.builtin.command: >-
++    redis-cli ACL SETUSER default on >{{ misp_redis_password }} ~* +@all
++  when:
++    - misp_redis_password is defined
++    - misp_redis_password | length > 0
++    - redis_aclfile_runtime.stdout is defined
++    - (redis_aclfile_runtime.stdout | trim) | length > 0
++    - redis_default_user_acl.stdout is defined
++    - (redis_default_user_acl.stdout | trim) is search('nopass')
++
++- name: Redis | Persist ACL changes
++  ansible.builtin.command: >-
++    redis-cli -a {{ misp_redis_password }} ACL SAVE
++  when:
++    - misp_redis_password is defined
++    - misp_redis_password | length > 0
++    - redis_aclfile_runtime.stdout is defined
++    - (redis_aclfile_runtime.stdout | trim) | length > 0
++    - redis_default_user_acl.stdout is defined
++    - (redis_default_user_acl.stdout | trim) is search('nopass')
++  notify:
++    - Restart redis
++
+ - name: Redis | rename dangerous commands
+   ansible.builtin.lineinfile:
+     dest: "{{ redis_conf }}"
+diff -ruN '--exclude=.git' '--exclude=.github' '--exclude=.gitignore' '--exclude=.pre-commit-config.yaml' '--exclude=DEPLOYMENT_DOC.md' ansible-MISP/vars/Ubuntu-24.04.yml ../../../socaac-project/ansible/test/ansible-MISP/vars/Ubuntu-24.04.yml
+--- a/vars/Ubuntu-24.04.yml
++++ b/vars/Ubuntu-24.04.yml
+@@ -83,7 +83,7 @@
+ 
+ mysql_svc: mysql
+ rng_svc: rngd
+-redis_svc: redis
++redis_svc: redis-server
+ redis_conf: /etc/redis/redis.conf
+ misp_services:
+  - "{{ apache_svc }}"
