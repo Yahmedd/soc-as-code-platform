@@ -2,7 +2,14 @@
 
 [![Detection tests](https://github.com/Yahmedd/soc-as-code-platform/actions/workflows/detection-tests.yml/badge.svg)](https://github.com/Yahmedd/soc-as-code-platform/actions/workflows/detection-tests.yml)
 
-SOC portfolio repository for an Infrastructure-as-Code lab that deploys, detects, enriches, and validates an end-to-end security operations workflow.
+A security monitoring platform written as code. It detects an attack, opens a case, adds threat intelligence and collects the evidence.
+
+I designed it for my final-year engineering project and ran it on the test server of a real company, in its own environment. This repository is the public version: company data, addresses and secrets are removed, and you can deploy it on your own Proxmox server.
+
+Results measured during the project:
+
+- Alerts went from about 50 an hour to 10 or fewer after I tuned the rules.
+- Controlled attacks were detected in under 2 minutes.
 
 ```mermaid
 flowchart LR
@@ -45,7 +52,7 @@ Incident response workflow coverage is provided by the validation playbooks, esp
 
 ## Key Capabilities
 
-- Terraform-based Proxmox lab provisioning.
+- Terraform-based Proxmox provisioning.
 - Ansible-driven SOC deployment, hardening, and integration setup.
 - Detection engineering for Suricata and Wazuh.
 - Alert enrichment and triage across TheHive, Cortex, and MISP.
@@ -64,7 +71,7 @@ Incident response workflow coverage is provided by the validation playbooks, esp
 
 ## Deployment Overview
 
-- `terraform/proxmox/` provisions the lab foundation.
+- `terraform/proxmox/` provisions the virtual machines.
 - `ansible/playbooks/` orchestrates service deployment, tuning, and validation.
 - `ansible/roles/` contains the reusable service and integration roles.
 - `detections/` stores the public Suricata and Wazuh rule examples.
@@ -81,11 +88,11 @@ bash scripts/get-dependencies.sh      # official Wazuh and MISP roles, pinned, p
 ansible-playbook -i ansible/inventories/lab/hosts.yml ansible/playbooks/site.yml
 ```
 
-`site.yml` runs the whole lab in order. Each step can also be run alone (for example `deploy-suricata.yml`).
+`site.yml` deploys the whole platform in order. Each step can also be run alone (for example `deploy-suricata.yml`).
 
 ## What was validated
 
-Built and tested on a Proxmox lab during my end-of-studies internship (February to May 2026).
+Built and tested on the company's Proxmox test server during my end-of-studies internship in 2026.
 
 | Part | Status |
 |---|---|
@@ -113,7 +120,7 @@ The SOC is mapped to the audit side, so it shows both what is detected and which
 - `assets/` - portfolio diagrams used by this README.
 - `compliance/` - MITRE ATT&CK and ISO 27001:2022 mapping, incident playbooks, SoA excerpt.
 - `detections/` - retained detection rules and rule examples.
-- `scripts/` - dependency fetch, validation and lab maintenance helpers.
+- `scripts/` - dependency fetch, validation and maintenance helpers.
 - `patches/` - my fixes to upstream roles (MISP on Ubuntu 24.04).
 - `terraform/` - Proxmox infrastructure code.
 - `tests/` - attack-scenario inputs and environment checks.
