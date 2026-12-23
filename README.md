@@ -1,5 +1,7 @@
 # SOC as Code Platform
 
+[![Detection tests](https://github.com/Yahmedd/soc-as-code-platform/actions/workflows/detection-tests.yml/badge.svg)](https://github.com/Yahmedd/soc-as-code-platform/actions/workflows/detection-tests.yml)
+
 SOC portfolio repository for an Infrastructure-as-Code lab that deploys, detects, enriches, and validates an end-to-end security operations workflow.
 
 ```mermaid
@@ -115,6 +117,19 @@ The SOC is mapped to the audit side, so it shows both what is detected and which
 - `patches/` - my fixes to upstream roles (MISP on Ubuntu 24.04).
 - `terraform/` - Proxmox infrastructure code.
 - `tests/` - attack-scenario inputs and environment checks.
+
+## Detection tests
+
+![19 of 19 custom Suricata rules fire on their attack traffic](assets/detection-tests.gif)
+
+`tests/detections/test_suricata_rules.py` builds attack traffic for each of the 19 custom Suricata rules, replays it through the real engine and checks the alert. It also replays normal browsing to catch false alarms. The first run found two bugs, now fixed: the Tor rule (1000014) could never match a real DNS packet, and the large transfer rule (1000008) fired on ordinary web requests.
+
+The traffic is generated and uses documentation IP ranges. The 10 Wazuh host rules are not covered by this test.
+
+```bash
+sudo apt-get install suricata python3-scapy
+sudo python3 tests/detections/test_suricata_rules.py
+```
 
 ## Validation and Results
 

@@ -1,0 +1,19 @@
+name: Detection tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suricata-rules:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Suricata and scapy
+        run: sudo apt-get update && sudo apt-get install -y suricata python3-scapy
+      - name: Fire every custom Suricata rule
+        run: sudo python3 tests/detections/test_suricata_rules.py

@@ -110,9 +110,9 @@ alert tcp {{ _beaconing_src }} any -> $EXTERNAL_NET any (msg:"{{ _msg_by_sid.get
 
 # Detect large outbound data transfers
 alert tcp {{ _exfil_src }} any -> $EXTERNAL_NET any (msg:"{{ _msg_by_sid.get(1000008, 'ISO27001-A.8.12: Large Data Transfer Out') }}"; \
-  flow:to_server,established; \
+  flow:to_server,established; dsize:>1000; \
   threshold:type threshold, track by_src, count {{ suricata_exfil_threshold_count | default((_validation_mode | ternary(3, 100))) }}, seconds {{ suricata_exfil_threshold_seconds | default((_validation_mode | ternary(30, 60))) }}; \
-  classtype:policy-violation; sid:1000008; rev:2;)
+  classtype:policy-violation; sid:1000008; rev:3;)
 
 # Detect DNS tunneling
 alert udp $HOME_NET any -> any 53 (msg:"{{ _msg_by_sid.get(1000009, 'ISO27001-A.8.12: DNS Tunneling Suspected') }}"; \
@@ -183,5 +183,5 @@ alert tcp {{ _infra_src }} any -> {{ hostvars.get('velociraptor-01', {}).get('an
 
 # Detect Tor .onion DNS lookups
 alert udp $HOME_NET any -> any 53 (msg:"{{ _msg_by_sid.get(1000014, 'ISO27001-A.5.10: Tor .onion DNS Lookup Detected') }}"; \
-  content:".onion"; nocase; \
-  classtype:policy-violation; priority:3; sid:1000014; rev:1;)
+  content:"|05|onion|00|"; nocase; \
+  classtype:policy-violation; priority:3; sid:1000014; rev:2;)

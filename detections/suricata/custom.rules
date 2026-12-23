@@ -43,8 +43,8 @@ alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ISO27001-A.8.7: Beaconing Beh
 # SECTION 5 - DATA EXFILTRATION (ISO 27001 A.13.1.3)
 # =============================================================================
 
-# SID 1000008: Large Data Transfer Out (packet-based detection - very lenient)
-alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ISO27001-A.8.12: Large Data Transfer Out"; flow:to_server,established; threshold:type threshold, track by_src, count 5, seconds 10; classtype:policy-violation; priority:2; sid:1000008; rev:2;)
+# SID 1000008: Large Data Transfer Out (30 full-size packets in 10 seconds; small web requests do not count)
+alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"ISO27001-A.8.12: Large Data Transfer Out"; flow:to_server,established; dsize:>1000; threshold:type both, track by_src, count 30, seconds 10; classtype:policy-violation; priority:2; sid:1000008; rev:3;)
 
 # SID 1000009: DNS Tunneling Suspected (rapid DNS queries)
 alert udp $HOME_NET any -> any 53 (msg:"ISO27001-A.8.12: DNS Tunneling Suspected"; threshold:type both, track by_src, count 20, seconds 10; classtype:policy-violation; priority:2; sid:1000009; rev:1;)
@@ -65,8 +65,8 @@ alert tcp any any -> 192.0.2.54 9000 (msg:"SOC: Unauthorized TheHive Access Atte
 # SID 1000013: MISP Access Attempt (80/443)
 alert tcp any any -> 192.0.2.55 [80,443] (msg:"SOC: Unauthorized MISP Access Attempt"; flow:to_server; classtype:attempted-admin; priority:3; sid:1000013; rev:1;)
 
-# SID 1000014: Tor DNS Lookups
-alert udp $HOME_NET any -> any 53 (msg:"ISO27001-A.5.10: Tor .onion DNS Lookup Detected"; content:".onion"; nocase; classtype:policy-violation; priority:3; sid:1000014; rev:1;)
+# SID 1000014: Tor DNS Lookups (in a DNS packet the dot is a length byte, so ".onion" is |05|onion|00|)
+alert udp $HOME_NET any -> any 53 (msg:"ISO27001-A.5.10: Tor .onion DNS Lookup Detected"; content:"|05|onion|00|"; nocase; classtype:policy-violation; priority:3; sid:1000014; rev:2;)
 
 # SID 1000015: Grafana Access Attempt (3000)
 alert tcp any any -> 192.0.2.52 3000 (msg:"SOC: Unauthorized Grafana Access Attempt"; flow:to_server; threshold:type both, track by_src, count 3, seconds 30; classtype:attempted-admin; priority:3; sid:1000015; rev:1;)
